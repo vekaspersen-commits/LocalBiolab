@@ -1,0 +1,98 @@
+schema_version: "1.0"
+id: structure-rmsd
+name: 3D Structure RMSD & Kabsch Superposition
+version: "1.0.0"
+category: structure
+description:
+  summary: Superposes a mobile 3D protein structure (PDB/mmCIF) onto a reference structure using Kabsch SVD alignment on C-alpha atoms and computes RMSD, TM-score, and per-residue C-alpha deviations.
+  when_to_use: Use after OpenFold3 prediction or mutant modeling to compare wild-type vs mutant backbones, compute RMSD and TM-score, and export an aligned PDB plus a per-residue deviation chart.
+  citation: "Kabsch, Acta Cryst. A 1976; Zhang & Skolnick, Proteins 2004 (TM-score)"
+  docs_url: "https://en.wikipedia.org/wiki/Root_mean_square_deviation_of_atomic_positions"
+ports:
+  inputs:
+    - name: reference_structure
+      label: Reference 3D Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+    - name: mobile_structure
+      label: Mobile 3D Structure to Align (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: aligned_structure
+      label: Superposed Mobile Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: superposed_mobile.pdb
+    - name: per_residue_rmsd
+      label: Per-Residue C-alpha Deviation (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: per_residue_rmsd.tsv
+    - name: rmsd_plot
+      label: Per-Residue Backbone Deviation Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: structure_rmsd_profile.png
+    - name: summary_report
+      label: Structural Alignment Metrics (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: rmsd_summary.json
+parameters:
+  - name: ref_chain
+    label: Reference Chain ID
+    type: string
+    default: "A"
+    help: Chain identifier to use from the reference structure (leave empty to take the first protein chain).
+  - name: mobile_chain
+    label: Mobile Chain ID
+    type: string
+    default: "A"
+    help: Chain identifier to use from the mobile structure (leave empty to take the first protein chain).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/rmsd.py"
+      - "--ref"
+      - "{inputs.reference_structure}"
+      - "--mob"
+      - "{inputs.mobile_structure}"
+      - "--pdb-out"
+      - "{outputs.aligned_structure}"
+      - "--table-out"
+      - "{outputs.per_residue_rmsd}"
+      - "--plot-out"
+      - "{outputs.rmsd_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--ref-chain={params.ref_chain}"
+      - "--mob-chain={params.mobile_chain}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 200
+      db_size_gb: 0
+license: MIT

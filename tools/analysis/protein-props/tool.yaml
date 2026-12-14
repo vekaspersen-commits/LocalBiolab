@@ -1,0 +1,86 @@
+schema_version: "1.0"
+id: protein-props
+name: Protein Physicochemical Properties
+version: "1.0.0"
+category: analysis
+description:
+  summary: Computes molecular weight (Da/kDa), theoretical isoelectric point (pI), net charge at chosen pH, GRAVY hydropathy, extinction coefficients at 280 nm, predicted transmembrane helices, and a Kyte-Doolittle hydropathy plot.
+  when_to_use: Use before protein purification, SDS-PAGE gels, NanoDrop concentration checks, or expression engineering to predict pI, solubility cues, and absorbance (A280) of your protein variants.
+  citation: "Kyte & Doolittle, J. Mol. Biol. 1982; Gasteiger et al., Proteomics Handbook 2005 (ProtParam)"
+  docs_url: "https://web.expasy.org/protparam/protparam-doc.html"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: properties_table
+      label: Physicochemical Properties (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: protein_properties.tsv
+    - name: hydropathy_plot
+      label: Kyte-Doolittle Hydropathy Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: kyte_doolittle_hydropathy.png
+    - name: summary_report
+      label: Properties Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: protein_properties_summary.json
+parameters:
+  - name: ph
+    label: Buffer pH (for Net Charge)
+    type: number
+    default: 7.4
+    min: 1.0
+    max: 14.0
+    help: Buffer pH at which to calculate the protein's net electrostatic charge (physiological/PBS pH = 7.4).
+  - name: hydropathy_window
+    label: Hydropathy Window Size (aa)
+    type: integer
+    default: 19
+    min: 5
+    max: 35
+    help: Odd sliding-window width in amino acids for Kyte-Doolittle hydrophobicity smoothing (19 aa highlights membrane-spanning alpha helices; 9 aa highlights surface loops).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/props.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--table-out"
+      - "{outputs.properties_table}"
+      - "--plot-out"
+      - "{outputs.hydropathy_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--ph={params.ph}"
+      - "--window={params.hydropathy_window}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: MIT

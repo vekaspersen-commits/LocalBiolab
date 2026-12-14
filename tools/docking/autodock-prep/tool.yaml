@@ -1,0 +1,157 @@
+schema_version: "1.0"
+id: autodock-prep
+name: AutoDock Receptor & Ligand Prep
+version: "1.0.0"
+category: docking
+description:
+  summary: Prepares a protein receptor structure (.cif/.pdb) and small-molecule ligand (SMILES or .sdf) into AutoDock PDBQT files and precomputed AutoGrid4 affinity maps.
+  when_to_use: Use before AutoDock-GPU Docking to add hydrogens/Gasteiger charges, define the binding pocket box, and build energy grid maps around a ligand or protein site.
+  citation: "O'Boyle et al., J. Cheminform. 2011 (OpenBabel); Morris et al., J. Comput. Chem. 2009 (AutoGrid4)"
+  docs_url: "https://autodock.scripps.edu/"
+ports:
+  inputs:
+    - name: receptor_structure
+      label: Receptor Protein Structure (.cif / .pdb)
+      type: structure.any
+      cardinality: single
+      required: true
+    - name: ligand_file
+      label: Ligand Structure (Optional .sdf / .mol2 / .pdbqt)
+      type: ligand.any
+      cardinality: single
+      required: false
+    - name: pockets_table
+      label: Binding Pockets Table (Optional fpocket TSV)
+      type: table.tsv
+      cardinality: single
+      required: false
+  outputs:
+    - name: receptor_pdbqt
+      label: Prepared Receptor (PDBQT)
+      type: structure.pdbqt
+      cardinality: single
+      required: true
+      filename: receptor.pdbqt
+    - name: ligand_pdbqt
+      label: Prepared Ligand (PDBQT)
+      type: ligand.pdbqt
+      cardinality: single
+      required: true
+      filename: ligand.pdbqt
+    - name: grid_fld
+      label: AutoGrid Affinity Map Index (.maps.fld)
+      type: docking.grid_fld
+      cardinality: single
+      required: true
+      filename: receptor.maps.fld
+parameters:
+  - name: ligand_smiles
+    label: Ligand SMILES (Used if no .sdf is wired)
+    type: string
+    default: "CC(=O)Oc1ccccc1C(=O)O"
+    help: SMILES string of the small molecule to dock (default is Aspirin). Ignored if a Ligand .sdf file is connected.
+  - name: box_mode
+    label: Binding Box Center Mode
+    type: enum
+    default: "auto_ligand"
+    options: ["auto_ligand", "fpocket", "whole_protein", "manual"]
+    help: "auto_ligand centers on a co-crystallized ligand (or on a wired fpocket table if provided); fpocket centers on the selected rank in Binding Pockets Table; whole_protein fits 100% of the receptor; manual uses X/Y/Z coordinates below."
+  - name: pocket_rank
+    label: fpocket Pocket Rank (1 = top pocket)
+    type: integer
+    default: 1
+    min: 1
+    max: 50
+    help: 1-based pocket rank to read from the optional fpocket Binding Pockets Table (TSV). Rank 1 is the top-scoring cavity.
+  - name: auto_fit_pocket_size
+    label: Auto-fit Box to Pocket Dimensions
+    type: boolean
+    default: true
+    help: When using an fpocket Binding Pockets Table, expand the search box per axis using the pocket's detected X/Y/Z span plus Padding (at least Search Box Size).
+  - name: center_x
+    label: Manual Box Center X (A)
+    type: number
+    default: 0.0
+    help: X coordinate (Angstroms) used when Binding Box Center Mode is 'manual'.
+  - name: center_y
+    label: Manual Box Center Y (A)
+    type: number
+    default: 0.0
+    help: Y coordinate (Angstroms) used when Binding Box Center Mode is 'manual'.
+  - name: center_z
+    label: Manual Box Center Z (A)
+    type: number
+    default: 0.0
+    help: Z coordinate (Angstroms) used when Binding Box Center Mode is 'manual'.
+  - name: box_size_angstrom
+    label: Search Box Size (A)
+    type: number
+    default: 24.0
+    min: 10.0
+    max: 47.0
+    help: Cubic docking box edge length in Angstroms for auto_ligand/manual modes (ignored in whole_protein mode, which auto-sizes to fit the entire protein).
+  - name: box_padding_angstrom
+    label: Whole-Protein Box Padding (A)
+    type: number
+    default: 8.0
+    min: 2.0
+    max: 20.0
+    help: Extra Angstrom margin added on each axis around the receptor in whole_protein blind-docking mode.
+  - name: ph
+    label: Protonation pH
+    type: number
+    default: 7.4
+    min: 1.0
+    max: 14.0
+    help: pH used by OpenBabel when adding polar hydrogens to receptor and ligand.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        openbabel: ">=3.1"
+        autogrid: ">=4.2"
+    command:
+      - "python"
+      - "{tool_dir}/prepare.py"
+      - "--receptor"
+      - "{inputs.receptor_structure}"
+      - "--ligand-file"
+      - "{inputs.ligand_file}"
+      - "--pockets-table={inputs.pockets_table}"
+      - "--pocket-rank={params.pocket_rank}"
+      - "--auto-fit-pocket={params.auto_fit_pocket_size}"
+      - "--ligand-smiles={params.ligand_smiles}"
+      - "--box-mode"
+      - "{params.box_mode}"
+      - "--center-x={params.center_x}"
+      - "--center-y={params.center_y}"
+      - "--center-z={params.center_z}"
+      - "--box-size"
+      - "{params.box_size_angstrom}"
+      - "--box-padding"
+      - "{params.box_padding_angstrom}"
+      - "--ph"
+      - "{params.ph}"
+      - "--receptor-pdbqt"
+      - "{outputs.receptor_pdbqt}"
+      - "--ligand-pdbqt"
+      - "{outputs.ligand_pdbqt}"
+      - "--grid-fld"
+      - "{outputs.grid_fld}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 1.0
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: GPL-2.0-or-later

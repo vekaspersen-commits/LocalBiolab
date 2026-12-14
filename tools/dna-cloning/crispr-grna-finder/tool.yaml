@@ -1,0 +1,108 @@
+schema_version: "1.0"
+id: crispr-grna-finder
+name: CRISPR Guide RNA (gRNA) Finder
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Scans DNA sequences on both strands for Cas9/Cas12a PAM motifs (NGG, NNGRRT, TTTV) and scores candidate gRNA spacers for GC balance, poly-T terminator avoidance, and seed specificity.
+  when_to_use: Use when planning CRISPR knockout, CRISPRi repression, or genome-editing experiments to pick high-scoring sgRNA target sites in your gene of interest.
+  citation: "Doench et al., Nat. Biotechnol. 2016 (Rule Set 2 Heuristics); Kleinstiver et al., Nature 2015"
+  docs_url: "https://en.wikipedia.org/wiki/CRISPR_gene_editing"
+ports:
+  inputs:
+    - name: target_dna
+      label: Target DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: grna_table
+      label: Ranked CRISPR gRNA Spacers (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: crispr_grnas.tsv
+    - name: grna_fasta
+      label: Top gRNA Spacer Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+      filename: crispr_grnas.fasta
+    - name: summary_report
+      label: gRNA Design Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: crispr_summary.json
+parameters:
+  - name: nuclease
+    label: CRISPR Nuclease & PAM
+    type: enum
+    default: "SpCas9_NGG"
+    options: ["SpCas9_NGG", "SaCas9_NNGRRT", "Cas12a_TTTV"]
+    help: Choose SpCas9 (3' NGG PAM), smaller SaCas9 (3' NNGRRT PAM), or Cas12a/Cpf1 (5' TTTV PAM).
+  - name: spacer_length
+    label: Spacer Length (nt)
+    type: integer
+    default: 20
+    min: 17
+    max: 24
+    help: Protospacer guide length in nucleotides (20 nt is standard for SpCas9; 21-23 nt for Cas12a).
+  - name: min_gc_pct
+    label: Minimum Spacer GC%
+    type: number
+    default: 35.0
+    min: 10.0
+    max: 80.0
+    help: Reject candidate spacers below this GC% threshold.
+  - name: max_gc_pct
+    label: Maximum Spacer GC%
+    type: number
+    default: 75.0
+    min: 20.0
+    max: 95.0
+    help: Reject candidate spacers above this GC% threshold.
+  - name: top_n
+    label: Max Ranked Guides to Export
+    type: integer
+    default: 25
+    min: 1
+    max: 200
+    help: Maximum number of top-scoring gRNAs to include in the output table and FASTA.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/find_grnas.py"
+      - "--in"
+      - "{inputs.target_dna}"
+      - "--table-out"
+      - "{outputs.grna_table}"
+      - "--fasta-out"
+      - "{outputs.grna_fasta}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--nuclease={params.nuclease}"
+      - "--spacer-len={params.spacer_length}"
+      - "--min-gc={params.min_gc_pct}"
+      - "--max-gc={params.max_gc_pct}"
+      - "--top-n={params.top_n}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.1
+        recommended: 0.25
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 80
+      db_size_gb: 0
+license: MIT

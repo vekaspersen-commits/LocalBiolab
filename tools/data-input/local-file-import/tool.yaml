@@ -1,0 +1,115 @@
+schema_version: "1.0"
+id: local-file-import
+name: Import Local File
+version: "1.0.0"
+category: data-input
+description:
+  summary: Imports an existing local data file (.tsv, .csv, FASTA, MSA, Stockholm, GenBank, PDB, mmCIF, SDF, MOL2, PDBQT, HMM, JSON, or PNG) directly onto the pipeline canvas.
+  when_to_use: Use when you already have sequences, alignments, structures, ligands, or tables (such as Shannon conservation or DCA scores) saved on disk and want to resume from them without re-running earlier steps.
+  citation: "LocalBiolab Core I/O Utility"
+  docs_url: "https://docs.python.org/3/library/pathlib.html"
+ports:
+  inputs: []
+  outputs:
+    - name: imported_file
+      label: Imported Data File
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: imported.out
+      type_from_param:
+        param: file_type
+        map:
+          table_tsv: table.tsv
+          table_csv: table.csv
+          protein_fasta: sequence.protein.fasta
+          dna_fasta: sequence.dna.fasta
+          msa_fasta: alignment.msa.fasta
+          stockholm: alignment.stockholm
+          genbank: sequence.genbank
+          structure_pdb: structure.pdb
+          structure_mmcif: structure.mmcif
+          structure_pdbqt: structure.pdbqt
+          ligand_sdf: ligand.sdf
+          ligand_mol2: ligand.mol2
+          ligand_pdbqt: ligand.pdbqt
+          profile_hmm: profile.hmm
+          reads_fastq: reads.fastq
+          reads_sam: reads.sam
+          reads_bam: reads.bam
+          variants_vcf: variants.vcf
+          report_json: report.json
+          image_png: image.png
+    - name: import_summary
+      label: Import Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: import_summary.json
+parameters:
+  - name: file_path
+    label: Local File Path
+    type: string
+    default: ""
+    required: true
+    help: Click Browse... or paste the full path to your existing file. Both Linux paths and Windows paths (such as C:\Users\...) are supported automatically.
+  - name: auto_detect_type
+    label: Auto-Detect File Type
+    type: boolean
+    default: true
+    help: When enabled, LocalBiolab inspects the file extension and contents as soon as you choose a file and sets the matching port type automatically; turn off if you want to override the detected format manually.
+  - name: file_type
+    label: Detected / Output Data Type
+    type: enum
+    default: "table_tsv"
+    options:
+      - "table_tsv"
+      - "table_csv"
+      - "protein_fasta"
+      - "dna_fasta"
+      - "msa_fasta"
+      - "stockholm"
+      - "genbank"
+      - "structure_pdb"
+      - "structure_mmcif"
+      - "structure_pdbqt"
+      - "ligand_sdf"
+      - "ligand_mol2"
+      - "ligand_pdbqt"
+      - "profile_hmm"
+      - "reads_fastq"
+      - "reads_sam"
+      - "reads_bam"
+      - "variants_vcf"
+      - "report_json"
+      - "image_png"
+    help: Controls the output pin's biological data type so it connects to matching downstream tools (updated automatically when Auto-Detect File Type is enabled).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/import_file.py"
+      - "--path={params.file_path}"
+      - "--file-type={params.file_type}"
+      - "--auto-detect={params.auto_detect_type}"
+      - "--out={outputs.imported_file}"
+      - "--summary-out={outputs.import_summary}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 55
+      db_size_gb: 0
+license: MIT

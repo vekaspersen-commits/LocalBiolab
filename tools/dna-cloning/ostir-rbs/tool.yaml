@@ -1,0 +1,90 @@
+schema_version: "1.0"
+id: ostir-rbs
+name: OSTIR Ribosome Binding Site Calculator
+version: "1.1.2"
+category: dna-cloning
+description:
+  summary: Predicts bacterial translation initiation rates (TIR) and ribosome-binding free energy components across 5'-UTR + CDS DNA sequences using open-source OSTIR.
+  when_to_use: Use when tuning promoter/RBS strength or debugging low E. coli protein expression to check whether your RBS sequence initiates translation strongly and isn't buried in mRNA structure.
+  citation: "Roots et al., ACS Synth. Biol. 2021 (OSTIR)"
+  docs_url: "https://github.com/barricklab/ostir"
+ports:
+  inputs:
+    - name: dna_sequence
+      label: 5'-UTR + Start Region DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: rbs_table
+      label: Predicted Translation Initiation Rates (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: ostir_rbs_scores.tsv
+    - name: rbs_plot
+      label: RBS Expression & Start Codon Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: ostir_rbs_plot.png
+    - name: summary_report
+      label: OSTIR RBS Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: ostir_summary.json
+parameters:
+  - name: asd_sequence
+    label: 16S Anti-Shine-Dalgarno Sequence
+    type: string
+    default: "ACCTCCTTA"
+    help: Host 16S rRNA 3'-tail anti-Shine-Dalgarno motif (ACCTCCTTA for E. coli and most standard bacteria).
+  - name: start_range_end
+    label: Search Window End (1-based nt)
+    type: integer
+    default: 120
+    min: 10
+    max: 5000
+    help: Last nucleotide position scanned for potential start codons (120 covers typical 5'-UTR + RBS + start region).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        viennarna: ">=2.6"
+        matplotlib: ">=3.8"
+        numpy: ">=1.26"
+        pip: "*"
+      pypi_dependencies:
+        ostir: ">=1.1"
+    command:
+      - "python"
+      - "{tool_dir}/calc_rbs.py"
+      - "--input"
+      - "{inputs.dna_sequence}"
+      - "--table-out"
+      - "{outputs.rbs_table}"
+      - "--plot-out"
+      - "{outputs.rbs_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--asd={params.asd_sequence}"
+      - "--end-pos={params.start_range_end}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: true
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 220
+      db_size_gb: 0
+license: MIT

@@ -1,0 +1,135 @@
+schema_version: "1.0"
+id: dca-coevolution
+name: Direct Coupling Analysis (mfDCA)
+version: "1.0.0"
+category: analysis
+description:
+  summary: Computes Mean-Field Direct Coupling Analysis (mfDCA + APC) across alignment columns to pinpoint coevolving 3D contact pairs and renders an L x L residue coupling heatmap.
+  when_to_use: Use after trimAl (especially with Trim to Reference enabled) on a deep MSA to map direct residue-residue epistatic couplings across the protein fold.
+  citation: "Morcos et al., PNAS 2011 (mfDCA); Dunn et al., Bioinformatics 2008 (APC)"
+  docs_url: "https://en.wikipedia.org/wiki/Direct_coupling_analysis"
+ports:
+  inputs:
+    - name: alignment
+      label: Trimmed Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: dca_couplings
+      label: Top DCA Coevolving Pairs (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: dca_top_couplings.tsv
+    - name: dca_heatmap
+      label: Residue-by-Residue DCA Coupling Heatmap (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: dca_coupling_matrix.png
+    - name: dca_hubs
+      label: Per-Residue Coupling Hub Scores (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: dca_residue_hubs.tsv
+    - name: summary_report
+      label: DCA Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: dca_summary.json
+parameters:
+  - name: pseudocount
+    label: mfDCA Pseudocount (Lambda)
+    type: number
+    default: 0.5
+    min: 0.01
+    max: 0.95
+    help: Regularization weight toward uniform background frequencies when inverting the covariance matrix (0.5 is standard for mfDCA).
+  - name: reweight_threshold
+    label: Sequence Reweighting Identity
+    type: number
+    default: 0.8
+    min: 0.5
+    max: 1.0
+    help: Sequences at or above this fractional identity are downweighted to correct phylogenetic sampling bias (0.8 is standard).
+  - name: min_seq_separation
+    label: Min Sequence Separation
+    type: integer
+    default: 5
+    min: 1
+    max: 50
+    help: Minimum |i - j| residue distance reported in Top DCA Coevolving Pairs so local backbone neighbors do not crowd out 3D contacts.
+  - name: top_pairs
+    label: Top Coupled Pairs to Report
+    type: integer
+    default: 500
+    min: 10
+    max: 5000
+    help: Minimum number of top-ranked APC-corrected coevolving pairs to write to dca_top_couplings.tsv (all pairs with dca_apc_score ≥ 0.10, including all ≥ 0.50, are always retained).
+  - name: max_gap_fraction
+    label: Max Column Gap Fraction
+    type: number
+    default: 0.5
+    min: 0.05
+    max: 0.99
+    help: Alignment columns exceeding this gap fraction are excluded from mfDCA matrix inversion to keep covariance estimates stable.
+  - name: colormap
+    label: Heatmap Color Scale
+    type: enum
+    default: "inferno"
+    options: ["inferno", "viridis", "magma", "plasma"]
+    help: Perceptually uniform Matplotlib colormap used for the L x L residue coupling intensity matrix.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        numpy: ">=1.26"
+        scipy: ">=1.12"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/analyze.py"
+      - "--alignment"
+      - "{inputs.alignment}"
+      - "--couplings-out"
+      - "{outputs.dca_couplings}"
+      - "--heatmap-out"
+      - "{outputs.dca_heatmap}"
+      - "--hubs-out"
+      - "{outputs.dca_hubs}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--pseudocount"
+      - "{params.pseudocount}"
+      - "--reweight-threshold"
+      - "{params.reweight_threshold}"
+      - "--min-sep"
+      - "{params.min_seq_separation}"
+      - "--top-pairs"
+      - "{params.top_pairs}"
+      - "--max-gap"
+      - "{params.max_gap_fraction}"
+      - "--colormap"
+      - "{params.colormap}"
+      - "--threads"
+      - "{resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 280
+      db_size_gb: 0
+license: MIT

@@ -1,0 +1,118 @@
+schema_version: "1.0"
+id: plasmid-assemble
+name: Plasmid Assembly (Gibson & Golden Gate)
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Assembles an insert DNA sequence into a plasmid vector backbone using simulated Gibson Assembly, Golden Gate (BsaI), or restriction cloning, generating the circular construct and tailed assembly primers.
+  when_to_use: Use after Codon Optimizer or In-Silico PCR to clone your gene of interest into a vector backbone, export an annotated GenBank plasmid, and inspect the result on Plasmid Map or Restriction Digest.
+  citation: "Gibson et al., Nature Methods 2009; Engler et al., PLoS One 2008"
+  docs_url: "https://en.wikipedia.org/wiki/Gibson_assembly"
+ports:
+  inputs:
+    - name: vector_dna
+      label: Vector Backbone DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: insert_dna
+      label: Insert / Gene of Interest DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: assembled_fasta
+      label: Assembled Circular Plasmid (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: assembled_plasmid.fasta
+    - name: assembled_genbank
+      label: Annotated Assembled Plasmid (GenBank)
+      type: sequence.genbank
+      cardinality: single
+      required: true
+      filename: assembled_plasmid.gbk
+    - name: assembly_primers
+      label: Assembly Primers with Overhangs (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: assembly_primers.tsv
+    - name: summary_report
+      label: Assembly Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: assembly_summary.json
+parameters:
+  - name: method
+    label: Cloning / Assembly Method
+    type: enum
+    default: "gibson"
+    options: ["gibson", "golden_gate_bsai", "restriction_cut"]
+    help: Gibson adds homology overlaps for seamless assembly; Golden Gate designs BsaI Type IIS primers; Restriction Cut inserts directly at the enzyme site.
+  - name: cut_enzyme
+    label: Vector Insertion Site Enzyme
+    type: enum
+    default: "EcoRI"
+    options: ["EcoRI", "BamHI", "HindIII", "BsaI"]
+    help: Restriction site where the vector backbone is opened for insertion (falls back to vector midpoint if site is absent).
+  - name: overlap_bp
+    label: Gibson Homology Overlap (bp)
+    type: integer
+    default: 25
+    min: 15
+    max: 50
+    help: Length of homologous overlap tails added to insert PCR primers for Gibson Assembly (20-30 bp standard).
+  - name: vector_name
+    label: Vector Feature Label
+    type: string
+    default: "Vector_Backbone"
+    help: Label written to the GenBank feature annotation for the backbone segment.
+  - name: insert_name
+    label: Insert Feature Label
+    type: string
+    default: "Insert_GOI"
+    help: Label written to the GenBank feature annotation for the cloned insert CDS.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/assemble.py"
+      - "--vector"
+      - "{inputs.vector_dna}"
+      - "--insert"
+      - "{inputs.insert_dna}"
+      - "--fasta-out"
+      - "{outputs.assembled_fasta}"
+      - "--gbk-out"
+      - "{outputs.assembled_genbank}"
+      - "--primers-out"
+      - "{outputs.assembly_primers}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--method={params.method}"
+      - "--enzyme={params.cut_enzyme}"
+      - "--overlap={params.overlap_bp}"
+      - "--vector-name={params.vector_name}"
+      - "--insert-name={params.insert_name}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 55
+      db_size_gb: 0
+license: MIT

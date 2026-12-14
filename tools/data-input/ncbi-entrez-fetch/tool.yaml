@@ -1,0 +1,78 @@
+schema_version: "1.0"
+id: ncbi-entrez-fetch
+name: NCBI Entrez Fetcher
+version: "1.0.0"
+category: data-input
+description:
+  summary: Downloads DNA/RNA nucleotide or protein sequences and full GenBank annotations from NCBI using accession IDs (e.g. NM_000546, NC_000913, NP_000537).
+  when_to_use: Use when you have an NCBI RefSeq/GenBank accession ID (plasmid, mRNA, viral genome, gene, or protein) and want FASTA sequences plus GenBank annotation metadata.
+  citation: "Sayers et al., Nucleic Acids Research 2024 (NCBI Entrez E-utilities)"
+  docs_url: "https://www.ncbi.nlm.nih.gov/books/NBK25499/"
+ports:
+  inputs: []
+  outputs:
+    - name: sequence
+      label: Primary Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: ncbi_sequence.fasta
+      type_from_param:
+        param: database
+        map:
+          nuccore: sequence.dna.fasta
+          protein: sequence.protein.fasta
+    - name: genbank_record
+      label: GenBank / GenPept Record (.gb)
+      type: sequence.genbank
+      cardinality: single
+      required: true
+      filename: ncbi_record.gb
+    - name: fetch_summary
+      label: Fetch Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: ncbi_summary.json
+parameters:
+  - name: accession
+    label: NCBI Accession(s)
+    type: string
+    default: "NM_000546"
+    required: true
+    help: One or more NCBI RefSeq/GenBank accession IDs separated by commas or spaces (e.g. NM_000546 for human TP53 mRNA, or NP_000537 for TP53 protein).
+  - name: database
+    label: NCBI Database
+    type: enum
+    default: "nuccore"
+    options: ["nuccore", "protein"]
+    help: Choose 'nuccore' for DNA/RNA/plasmid/mRNA records, or 'protein' for amino-acid protein accessions.
+  - name: timeout_s
+    label: Request Timeout (s)
+    type: integer
+    default: 45
+    min: 5
+    max: 300
+    help: Maximum seconds to wait for NCBI E-utilities to respond.
+backends:
+  online:
+    provider: NCBI Entrez E-utilities
+    adapter: adapter.py
+    network_required: true
+    limits: Public NCBI E-utilities API (no key required; max 3 requests/sec; large chromosomes capped cleanly).
+    privacy_note: Sends only entered accession IDs to eutils.ncbi.nlm.nih.gov.
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+license: CC0-1.0
+upstream_constraints: Requires internet access to eutils.ncbi.nlm.nih.gov.

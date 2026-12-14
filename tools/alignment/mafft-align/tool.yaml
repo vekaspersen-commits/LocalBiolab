@@ -1,0 +1,67 @@
+schema_version: "1.0"
+id: mafft-align
+name: MAFFT Multiple Sequence Align
+version: "7.525"
+category: alignment
+description:
+  summary: Aligns multiple protein or DNA sequences into a multiple sequence alignment (MSA) using MAFFT.
+  when_to_use: Use after gathering homologous sequences (e.g. from jackhmmer) to compare conserved residues before trimming or tree building.
+  citation: "Katoh & Standley, Molecular Biology and Evolution 2013"
+  docs_url: "https://mafft.cbrc.jp/alignment/software/manual/manual.html"
+ports:
+  inputs:
+    - name: sequences
+      label: Unaligned Sequences (FASTA)
+      type: sequence.any.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: alignment
+      label: Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+      filename: aligned.fasta
+parameters:
+  - name: strategy
+    label: Alignment Strategy
+    type: enum
+    default: "--auto"
+    options: ["--auto", "--localpair", "--globalpair", "--genafpair", "--fft"]
+    help: "--auto selects the best method automatically; --localpair (L-INS-i) & --globalpair (G-INS-i) run high-accuracy iterative refinement; --genafpair (E-INS-i) handles multi-domain inserts; --fft runs fast progressive FFT-NS-2."
+  - name: maxiterate
+    label: Iterative Refinement Cycles
+    type: integer
+    default: 1000
+    min: 0
+    max: 1000
+    help: Maximum iterative refinement cycles used by high-accuracy strategies (--localpair, --globalpair, --genafpair).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        mafft: "7.525.*"
+    command:
+      - "sh"
+      - "{tool_dir}/run_mafft.sh"
+      - "--threads={resources.cpu_cores}"
+      - "--strategy={params.strategy}"
+      - "--maxiterate={params.maxiterate}"
+      - "--in={inputs.sequences}"
+    stdout_to: alignment
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 60
+      db_size_gb: 0
+license: BSD-3-Clause

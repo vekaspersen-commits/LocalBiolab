@@ -1,0 +1,106 @@
+schema_version: "1.0"
+id: gromacs-ligand-prep
+name: GROMACS Ligand Prep (ACPYPE / GAFF2)
+version: "2026.11"
+category: structure
+description:
+  summary: Protonates a small-molecule ligand and generates GROMACS-ready GAFF2/AM1-BCC force-field topologies (.itp, .gro, position restraints) offline via OpenBabel and ACPYPE.
+  when_to_use: Use after SMILES 3D Ligand Builder or AutoDock-GPU Docking to parameterize a ligand before assembling and solvating a protein-ligand complex with GROMACS System Prep.
+  citation: "Sousa da Silva & Vranken, BMC Res. Notes 2012 (ACPYPE); Wang et al., J. Comput. Chem. 2004 (GAFF)"
+  docs_url: "https://github.com/alanwilter/acpype"
+ports:
+  inputs:
+    - name: ligand
+      label: Input Ligand (.sdf / .mol2 / .pdbqt)
+      type: ligand.any
+      cardinality: multi
+      required: true
+  outputs:
+    - name: ligand_bundle
+      label: GROMACS Ligand Topology Bundle (.tar.gz)
+      type: md.ligand_bundle
+      cardinality: single
+      required: true
+      filename: ligand_bundle.tar.gz
+    - name: ligand_pdb
+      label: Protonated Ligand 3D Preview (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: ligand_prepared.pdb
+    - name: summary_report
+      label: Ligand Prep Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: ligand_prep_summary.json
+parameters:
+  - name: charge_method
+    label: Partial Charge Method
+    type: enum
+    default: "bcc"
+    options: ["bcc", "gas"]
+    help: "bcc (AM1-BCC via Antechamber) gives accurate quantum-derived partial charges for MD; gas (Gasteiger) is much faster for quick tests."
+  - name: atom_type
+    label: Force-Field Atom Typing
+    type: enum
+    default: "gaff2"
+    options: ["gaff2", "gaff"]
+    help: "gaff2 (General AMBER Force Field v2) is recommended for modern AMBER protein-ligand simulations; gaff uses classic v1 parameters."
+  - name: ph
+    label: Protonation pH
+    type: number
+    default: 7.4
+    min: 1.0
+    max: 14.0
+    help: Target pH used by OpenBabel when adding/adjusting ligand hydrogen atoms before parameterization.
+  - name: net_charge
+    label: Net Formal Charge ('auto' or integer)
+    type: string
+    default: "auto"
+    help: "Keep 'auto' to infer total formal charge from the protonated molecule, or specify an integer like 0, -1, or +1."
+  - name: residue_name
+    label: Ligand Residue Name (3 chars)
+    type: string
+    default: "LIG"
+    help: Three-letter residue identifier used inside GROMACS topologies and index groups (default LIG).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        acpype: ">=2026.9"
+        ambertools: ">=24"
+        openbabel: ">=3.1"
+    command:
+      - "python"
+      - "{tool_dir}/prep_ligand.py"
+      - "--input"
+      - "{inputs.ligand}"
+      - "--bundle-out"
+      - "{outputs.ligand_bundle}"
+      - "--pdb-out"
+      - "{outputs.ligand_pdb}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--charge-method={params.charge_method}"
+      - "--atom-type={params.atom_type}"
+      - "--ph={params.ph}"
+      - "--net-charge={params.net_charge}"
+      - "--resname={params.residue_name}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 1.0
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 750
+      db_size_gb: 0
+license: GPL-3.0-or-later

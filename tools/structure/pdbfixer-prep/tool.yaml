@@ -1,0 +1,108 @@
+schema_version: "1.0"
+id: pdbfixer-prep
+name: PDBFixer Structure Repair
+version: "1.12.0"
+category: structure
+description:
+  summary: Repairs experimental PDB and mmCIF structures by filling missing atoms, missing loops/residues, nonstandard residues, and pH-appropriate hydrogens using PDBFixer.
+  when_to_use: Use right after RCSB PDB Fetch (or before OpenMM Relaxation, Docking, or SASA) whenever an experimental crystal structure has missing sidechains, missing loops, alternate conformations, or missing hydrogens.
+  citation: "Eastman et al., PLOS Comput. Biol. 2017 (OpenMM / PDBFixer)"
+  docs_url: "https://github.com/openmm/pdbfixer"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: fixed_pdb
+      label: Repaired Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: fixed_structure.pdb
+    - name: summary_report
+      label: Repair Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: pdbfixer_summary.json
+parameters:
+  - name: ph
+    label: Protonation pH
+    type: number
+    default: 7.0
+    min: 1.0
+    max: 14.0
+    help: Target pH used when adding missing hydrogen atoms (7.0-7.4 mimics physiological conditions).
+  - name: remove_heterogens
+    label: Heterogen & Water Handling
+    type: enum
+    default: "remove_all"
+    options: ["remove_all", "keep_water", "keep_nonwater"]
+    help: Choose whether to strip all waters and ligands (remove_all), keep crystal waters only (keep_water), or strip waters while preserving bound ligands/ions (keep_nonwater).
+  - name: add_missing_residues
+    label: Add Missing Residues / Loops
+    type: boolean
+    default: true
+    help: Rebuild short missing internal gaps and terminal residues listed in the structure header (disable if terminal disorder creates long floppy tails).
+  - name: add_missing_atoms
+    label: Add Missing Heavy Atoms
+    type: boolean
+    default: true
+    help: Reconstruct incomplete sidechains and missing heavy atoms in standard residues.
+  - name: add_hydrogens
+    label: Add Hydrogen Atoms
+    type: boolean
+    default: true
+    help: Add polar and nonpolar hydrogens at the chosen pH.
+  - name: replace_nonstandard
+    label: Replace Nonstandard Residues
+    type: boolean
+    default: true
+    help: Convert modified residues (e.g. MSE selenomethionine, SEP) back to their standard amino-acid equivalents.
+  - name: keep_chains
+    label: Keep Chains Only (Blank = All)
+    type: string
+    default: ""
+    help: Optional space- or comma-separated chain IDs to retain (e.g. 'A' or 'A,B'); leave blank to keep every chain.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pdbfixer: ">=1.10"
+        openmm: ">=8.1"
+    command:
+      - "python"
+      - "{tool_dir}/fix_pdb.py"
+      - "--input"
+      - "{inputs.structure}"
+      - "--pdb-out"
+      - "{outputs.fixed_pdb}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--ph={params.ph}"
+      - "--remove-heterogens={params.remove_heterogens}"
+      - "--add-missing-residues={params.add_missing_residues}"
+      - "--add-missing-atoms={params.add_missing_atoms}"
+      - "--add-hydrogens={params.add_hydrogens}"
+      - "--replace-nonstandard={params.replace_nonstandard}"
+      - "--keep-chains={params.keep_chains}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 380
+      db_size_gb: 0
+license: MIT

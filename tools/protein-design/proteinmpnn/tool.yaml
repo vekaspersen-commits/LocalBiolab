@@ -1,0 +1,113 @@
+schema_version: "1.0"
+id: proteinmpnn
+name: ProteinMPNN Inverse Folding
+version: "1.0.0"
+category: protein-design
+description:
+  summary: Designs novel amino-acid sequences predicted to fold onto an input 3D protein backbone using ProteinMPNN graph neural network inverse folding.
+  when_to_use: Use after obtaining or designing a 3D backbone structure (e.g. from RCSB PDB or OpenFold3) to generate sequence variants for soluble expression or thermostability optimization.
+  citation: "Dauparas et al., Science 2022 (ProteinMPNN)"
+  docs_url: "https://github.com/dauparas/ProteinMPNN"
+ports:
+  inputs:
+    - name: structure
+      label: Input Backbone Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+  outputs:
+    - name: designed_sequences
+      label: Designed Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: proteinmpnn_designs.fasta
+    - name: design_scores
+      label: Sequence Design Scores (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: proteinmpnn_scores.tsv
+    - name: summary_report
+      label: Inverse Folding Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: proteinmpnn_summary.json
+parameters:
+  - name: num_seq_per_target
+    label: Sequences to Generate
+    type: integer
+    default: 16
+    min: 1
+    max: 200
+    help: Number of designed amino-acid sequences sampled for the input backbone.
+  - name: sampling_temp
+    label: Sampling Temperature
+    type: number
+    default: 0.1
+    min: 0.01
+    max: 1.0
+    help: Softmax sampling temperature (0.1 yields high-confidence native-like sequences; 0.2-0.3 increases sequence diversity).
+  - name: chains_to_design
+    label: Chains to Design (Blank = All)
+    type: string
+    default: ""
+    help: Space-separated chain letters to redesign (e.g. 'A' or 'A B'); leave blank to design all protein chains.
+  - name: model_name
+    label: Soluble/Vanilla Weight Checkpoint
+    type: enum
+    default: "v_48_020"
+    options: ["v_48_020", "v_48_010", "v_48_030", "v_48_002"]
+    help: ProteinMPNN checkpoint trained with 0.20 A backbone noise (v_48_020 recommended standard).
+  - name: seed
+    label: Random Seed
+    type: integer
+    default: 42
+    min: 0
+    max: 999999
+    help: Fixed RNG seed for reproducible sequence sampling.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      cuda: true
+      dependencies:
+        python: "3.11.*"
+        git: ">=2.40"
+        numpy: ">=1.26"
+      pypi_dependencies:
+        torch: ">=2.1"
+    command:
+      - "python"
+      - "{tool_dir}/design.py"
+      - "--pdb"
+      - "{inputs.structure}"
+      - "--fasta-out"
+      - "{outputs.designed_sequences}"
+      - "--table-out"
+      - "{outputs.design_scores}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--num-seq={params.num_seq_per_target}"
+      - "--temp={params.sampling_temp}"
+      - "--chains={params.chains_to_design}"
+      - "--model-name={params.model_name}"
+      - "--seed={params.seed}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 2.0
+        recommended: 8.0
+      gpu:
+        mode: optional
+        vram_gb: 4.0
+      env_size_mb: 2800
+      db_size_gb: 0.1
+license: MIT
+upstream_constraints: Clones dauparas/ProteinMPNN and checkpoints into ~/.local/share/localbiolab/cache/ on first run.

@@ -1,0 +1,115 @@
+schema_version: "1.0"
+metadata:
+  name: "Benchmark 1: Trypsin-BPTI Interface & Affinity (2PTC, Kastritis/PRODIGY)"
+  description: "Published benchmark reproduction on the bovine beta-trypsin / BPTI complex (PDB: 2PTC; Kastritis et al. 2011 / Vangone & Bonvin 2015 PRODIGY): fetch and repair chains E and I with PDBFixer, compute binding free energy (Delta G), Kd, and intermolecular contact classes with PRODIGY, and quantify interface solvent accessibility (FreeSASA), secondary structure (DSSP), Ramachandran geometry, and sequence properties."
+  author: LocalBiolab Benchmark Suite
+nodes:
+  - id: fetch_2ptc
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "2PTC"
+      structure_format: "pdb"
+      chain_index: 1
+  - id: clean_complex
+    tool_id: pdbfixer-prep
+    mode: local
+    parameters:
+      ph: 7.0
+      remove_heterogens: "remove_all"
+      add_missing_residues: false
+      add_missing_atoms: true
+      add_hydrogens: true
+      replace_nonstandard: true
+      keep_chains: "E,I"
+  - id: predict_affinity
+    tool_id: prodigy-affinity
+    mode: local
+    parameters:
+      selection_a: "E"
+      selection_b: "I"
+      temperature_c: 25.0
+      distance_cutoff: 5.5
+      acc_threshold: 0.05
+  - id: compute_sasa
+    tool_id: freesasa-sasa
+    mode: local
+    parameters:
+      algorithm: "LeeRichards"
+      probe_radius: 1.4
+      n_slices: 20
+      include_hetatm: false
+  - id: assign_dssp
+    tool_id: dssp-secstruct
+    mode: local
+    parameters:
+      chain_filter: ""
+  - id: check_ramachandran
+    tool_id: ramachandran-qc
+    mode: local
+    parameters:
+      chain: ""
+      clash_cutoff_a: 2.2
+  - id: trypsin_props
+    tool_id: protein-props
+    mode: local
+    parameters:
+      ph: 7.4
+      hydropathy_window: 19
+  - id: trypsin_solubility
+    tool_id: protein-solubility
+    mode: local
+    parameters:
+      ph: 7.4
+      window_size: 7
+      aggregation_cutoff: -1.0
+  - id: trypsin_topology
+    tool_id: protein-topology
+    mode: local
+    parameters:
+      tm_window: 19
+      tm_hydropathy_cutoff: 1.6
+      sp_max_length: 40
+edges:
+  - from_node: fetch_2ptc
+    from_port: structure
+    to_node: clean_complex
+    to_port: structure
+  - from_node: clean_complex
+    from_port: fixed_pdb
+    to_node: predict_affinity
+    to_port: complex_structure
+  - from_node: clean_complex
+    from_port: fixed_pdb
+    to_node: compute_sasa
+    to_port: structure
+  - from_node: clean_complex
+    from_port: fixed_pdb
+    to_node: assign_dssp
+    to_port: structure
+  - from_node: clean_complex
+    from_port: fixed_pdb
+    to_node: check_ramachandran
+    to_port: structure
+  - from_node: fetch_2ptc
+    from_port: sequence
+    to_node: trypsin_props
+    to_port: sequences
+  - from_node: fetch_2ptc
+    from_port: sequence
+    to_node: trypsin_solubility
+    to_port: sequences
+  - from_node: fetch_2ptc
+    from_port: sequence
+    to_node: trypsin_topology
+    to_port: sequences
+layout:
+  fetch_2ptc: { x: 80, y: 240 }
+  clean_complex: { x: 380, y: 170 }
+  predict_affinity: { x: 690, y: 60 }
+  compute_sasa: { x: 690, y: 210 }
+  assign_dssp: { x: 690, y: 360 }
+  check_ramachandran: { x: 690, y: 510 }
+  trypsin_props: { x: 380, y: 390 }
+  trypsin_solubility: { x: 380, y: 540 }
+  trypsin_topology: { x: 380, y: 690 }

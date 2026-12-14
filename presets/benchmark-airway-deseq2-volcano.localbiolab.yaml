@@ -1,0 +1,76 @@
+schema_version: "1.0"
+metadata:
+  name: "Benchmark 2: Airway Dexamethasone RNA-Seq (Himes et al. 2014, GSE52778)"
+  description: "Published transcriptomics benchmark reproduction from Himes et al. (PLoS ONE 2014, GEO GSE52778) comparing human airway smooth muscle cells treated with dexamethasone vs untreated controls across 4 donors: compute differential expression (log2FC & BH FDR), render interactive Volcano & MA plots, cluster samples with PCA/Z-score heatmap, and verify glucocorticoid pathway enrichment and top hits (DUSP1, FKBP5, PER1, CRISPLD2, TSC22D3, ZBTB16)."
+  author: LocalBiolab Benchmark Suite
+nodes:
+  - id: import_airway
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/airway_himes2014_fpkm.tsv"
+      auto_detect_type: true
+      file_type: "table_tsv"
+  - id: calc_de
+    tool_id: diff-expr-stats
+    mode: local
+    cpu_cores: 4
+    parameters:
+      method: "welch_ttest_log2"
+      control_columns: "Untreated_LL01,Untreated_LL05,Untreated_LL09,Untreated_LL13"
+      treated_columns: "Dex_LL02,Dex_LL06,Dex_LL10,Dex_LL14"
+      pseudocount: 1.0
+      fdr_cutoff: 0.05
+      lfc_cutoff: 1.0
+  - id: plot_volcano
+    tool_id: volcano-plot
+    mode: local
+    parameters:
+      gene_column: "auto"
+      lfc_column: "auto"
+      pval_column: "auto"
+      lfc_cutoff: 1.0
+      pval_cutoff: 0.05
+      top_labels: 15
+      plot_title: "Himes et al. 2014 Airway (Dex vs Untreated)"
+  - id: plot_pca_hm
+    tool_id: pca-heatmap
+    mode: local
+    parameters:
+      top_variable_genes: 30
+      log2_transform: true
+      cluster_samples: true
+      cluster_features: true
+  - id: enrich_pathways
+    tool_id: pathway-enrichment
+    mode: local
+    parameters:
+      gene_column: "auto"
+      direction: "up"
+      gene_sets: "GO_Biological_Process_2023"
+      organism: "Human"
+      top_terms: 15
+      gmt_file_path: ""
+edges:
+  - from_node: import_airway
+    from_port: imported_file
+    to_node: calc_de
+    to_port: counts_table
+  - from_node: calc_de
+    from_port: de_results
+    to_node: plot_volcano
+    to_port: de_table
+  - from_node: calc_de
+    from_port: normalized_counts
+    to_node: plot_pca_hm
+    to_port: matrix_table
+  - from_node: plot_volcano
+    from_port: significant_hits
+    to_node: enrich_pathways
+    to_port: gene_table
+layout:
+  import_airway: { x: 80, y: 200 }
+  calc_de: { x: 380, y: 200 }
+  plot_volcano: { x: 680, y: 120 }
+  plot_pca_hm: { x: 680, y: 310 }
+  enrich_pathways: { x: 980, y: 120 }

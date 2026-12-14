@@ -1,0 +1,79 @@
+schema_version: "1.0"
+id: motif-scan
+name: PROSITE & Functional Motif Scanner
+version: "1.0.0"
+category: homology
+description:
+  summary: Scans protein sequences against built-in PROSITE catalytic/binding/localization motifs (N-glycosylation, Walker A P-loop, copper-oxidase, CXXC, His-tag, KDEL, NLS) or a custom PROSITE pattern.
+  when_to_use: Use on candidate proteins or designed mutants to quickly identify catalytic active-site signatures, binding tags, post-translational modification sites, or accidentally disrupted motifs.
+  citation: "Sigrist et al., Nucleic Acids Research 2013 (PROSITE Pattern Syntax)"
+  docs_url: "https://prosite.expasy.org/scanprosite/"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: motif_hits
+      label: Detected Motif Matches (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: motif_hits.tsv
+    - name: summary_report
+      label: Motif Scan Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: motif_summary.json
+parameters:
+  - name: use_builtin_library
+    label: Scan Built-in PROSITE Motif Library
+    type: boolean
+    default: true
+    help: Scan sequences against curated catalytic, redox, glycosylation, metal-binding, and localization motifs.
+  - name: custom_pattern
+    label: Custom PROSITE or Regex Pattern (Optional)
+    type: string
+    default: ""
+    help: Optional PROSITE pattern (e.g. 'N-{P}-[ST]-{P}' or 'H-x-H-G') or regular expression to search for.
+  - name: custom_name
+    label: Custom Motif Label
+    type: string
+    default: "Custom_Motif"
+    help: Name reported in the output table for matches of Custom Pattern.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/scan_motifs.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--table-out"
+      - "{outputs.motif_hits}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--use-builtin={params.use_builtin_library}"
+      - "--custom-pattern={params.custom_pattern}"
+      - "--custom-name={params.custom_name}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.1
+        recommended: 0.25
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 80
+      db_size_gb: 0
+license: MIT

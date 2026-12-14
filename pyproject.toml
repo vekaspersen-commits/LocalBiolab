@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "localbiolab"
+version = "0.1.0"
+description = "Local-first modular bioinformatics pipeline core and desktop backend."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Victor Emil Kaspersen", email = "vekaspersen@gmail.com" },
+]
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml>=6.0",
+    "jsonschema>=4.19",
+    "requests>=2.31",
+]
+
+[project.urls]
+Homepage = "https://github.com/vekaspersen-commits/LocalBiolab"
+Repository = "https://github.com/vekaspersen-commits/LocalBiolab"
+Issues = "https://github.com/vekaspersen-commits/LocalBiolab/issues"
+
+[project.scripts]
+localbiolab = "localbiolab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["localbiolab*"]

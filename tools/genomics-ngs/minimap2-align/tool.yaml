@@ -1,0 +1,84 @@
+schema_version: "1.0"
+id: minimap2-align
+name: Minimap2 Read & Genome Alignment
+version: "2.31"
+category: genomics-ngs
+description:
+  summary: Aligns short or long DNA/RNA sequencing reads (Illumina, Oxford Nanopore, PacBio HiFi) or assembled contigs to a reference FASTA genome using Minimap2.
+  when_to_use: Use after fastp Read QC to map sequencing reads onto a reference genome (SAM), ready for Samtools sorting/filtering and BCFtools variant calling.
+  citation: "Li, Bioinformatics 2018 (minimap2)"
+  docs_url: "https://lh3.github.io/minimap2/"
+ports:
+  inputs:
+    - name: reference
+      label: Reference Genome Sequence (DNA FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: reads
+      label: Sequencing Reads or Query DNA (FASTQ/FASTA)
+      type: reads.query.any
+      cardinality: multi
+      required: true
+  outputs:
+    - name: alignment_sam
+      label: Mapped Reads Alignment (SAM)
+      type: reads.sam
+      cardinality: single
+      required: true
+      filename: minimap2_aligned.sam
+    - name: summary_report
+      label: Alignment Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: minimap2_summary.json
+parameters:
+  - name: preset
+    label: Sequencing Technology Preset (-x)
+    type: enum
+    default: "sr"
+    options: ["sr", "map-ont", "map-pb", "map-hifi", "splice", "asm5", "asm20"]
+    help: "'sr' for Illumina short reads, 'map-ont' for Oxford Nanopore, 'map-hifi' for PacBio HiFi, 'splice' for spliced RNA-seq, 'asm5'/'asm20' for whole-genome assemblies."
+  - name: secondary
+    label: Report Secondary Alignments
+    type: enum
+    default: "yes"
+    options: ["yes", "no"]
+    help: Whether to emit secondary multi-mapping alignments ('no' keeps only primary alignments).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        minimap2: ">=2.26"
+    command:
+      - "python"
+      - "{tool_dir}/run_minimap2.py"
+      - "--reference"
+      - "{inputs.reference}"
+      - "--reads"
+      - "{inputs.reads}"
+      - "--sam-out"
+      - "{outputs.alignment_sam}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--preset={params.preset}"
+      - "--secondary={params.secondary}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 8.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 70
+      db_size_gb: 0
+license: MIT

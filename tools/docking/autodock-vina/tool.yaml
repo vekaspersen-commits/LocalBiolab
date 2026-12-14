@@ -1,0 +1,157 @@
+schema_version: "1.0"
+id: autodock-vina
+name: AutoDock Vina CPU Docking
+version: "1.2.7"
+category: docking
+description:
+  summary: Runs multi-threaded CPU molecular docking with AutoDock Vina 1.2 to predict ligand binding poses and affinities (kcal/mol) without requiring an NVIDIA GPU.
+  when_to_use: Use on any CPU laptop/workstation (including AMD/Intel systems) after AutoDock Receptor & Ligand Prep to dock small molecules into protein pockets or before GROMACS MD.
+  citation: "Eberhardt et al., J. Chem. Inf. Model. 2021 (AutoDock Vina 1.2)"
+  docs_url: "https://autodock-vina.readthedocs.io/"
+ports:
+  inputs:
+    - name: receptor_pdbqt
+      label: Prepared Receptor (PDBQT)
+      type: structure.pdbqt
+      cardinality: single
+      required: true
+    - name: ligand_pdbqt
+      label: Prepared Ligand (PDBQT)
+      type: ligand.pdbqt
+      cardinality: single
+      required: true
+    - name: grid_fld
+      label: Optional AutoGrid Box Index (.maps.fld)
+      type: docking.grid_fld
+      cardinality: single
+      required: false
+  outputs:
+    - name: docking_scores
+      label: Ranked Binding Affinity Scores (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: vina_scores.tsv
+    - name: best_pose
+      label: Top Docked Protein-Ligand Complex (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: vina_best_complex.pdb
+    - name: best_ligand
+      label: Top Docked Ligand Poses (Multi-MODEL PDBQT)
+      type: ligand.pdbqt
+      cardinality: multi
+      required: true
+      filename: vina_top_poses.pdbqt
+    - name: pocket_residues
+      label: Best-Pose Binding Pocket Residues (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: vina_pocket_residues.tsv
+    - name: docking_summary
+      label: Vina Docking Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: vina_summary.json
+parameters:
+  - name: exhaustiveness
+    label: Search Exhaustiveness
+    type: integer
+    default: 8
+    min: 1
+    max: 64
+    help: Monte Carlo search thoroughness (8 is standard; 16-32 improves convergence for flexible ligands).
+  - name: num_modes
+    label: Binding Modes to Output
+    type: integer
+    default: 9
+    min: 1
+    max: 20
+    help: Maximum number of distinct binding poses saved in vina_top_poses.pdbqt and vina_scores.tsv.
+  - name: auto_box_if_no_grid
+    label: Auto-Size Whole Protein Box (If No .fld)
+    type: boolean
+    default: true
+    help: When no AutoGrid .maps.fld file is connected, automatically center and size the docking box to fit the entire receptor (+6 A padding).
+  - name: center_x
+    label: Manual Box Center X (A)
+    type: number
+    default: 0.0
+    help: Manual X center (Angstroms) used only when no .maps.fld is wired and Auto-Size Whole Protein Box is disabled.
+  - name: center_y
+    label: Manual Box Center Y (A)
+    type: number
+    default: 0.0
+    help: Manual Y center (Angstroms) used only when no .maps.fld is wired and Auto-Size Whole Protein Box is disabled.
+  - name: center_z
+    label: Manual Box Center Z (A)
+    type: number
+    default: 0.0
+    help: Manual Z center (Angstroms) used only when no .maps.fld is wired and Auto-Size Whole Protein Box is disabled.
+  - name: box_size_angstrom
+    label: Manual Box Edge Size (A)
+    type: number
+    default: 24.0
+    min: 8.0
+    max: 80.0
+    help: Cubic box edge length (Angstroms) used in manual mode when no .maps.fld is wired.
+  - name: seed
+    label: Random Seed (0 = automatic)
+    type: integer
+    default: 42
+    min: 0
+    max: 999999
+    help: Fixed RNG seed for reproducible Vina docking runs.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        vina: ">=1.2.5"
+        numpy: ">=1.26"
+    command:
+      - "python"
+      - "{tool_dir}/dock_vina.py"
+      - "--receptor"
+      - "{inputs.receptor_pdbqt}"
+      - "--ligand"
+      - "{inputs.ligand_pdbqt}"
+      - "--grid-fld={inputs.grid_fld}"
+      - "--scores-out"
+      - "{outputs.docking_scores}"
+      - "--pose-out"
+      - "{outputs.best_pose}"
+      - "--best-ligand-out"
+      - "{outputs.best_ligand}"
+      - "--pocket-out"
+      - "{outputs.pocket_residues}"
+      - "--summary-out"
+      - "{outputs.docking_summary}"
+      - "--exhaustiveness={params.exhaustiveness}"
+      - "--num-modes={params.num_modes}"
+      - "--auto-box={params.auto_box_if_no_grid}"
+      - "--center-x={params.center_x}"
+      - "--center-y={params.center_y}"
+      - "--center-z={params.center_z}"
+      - "--box-size={params.box_size_angstrom}"
+      - "--seed={params.seed}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: Apache-2.0

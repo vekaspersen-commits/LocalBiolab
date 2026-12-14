@@ -1,0 +1,147 @@
+schema_version: "1.0"
+metadata:
+  name: "Quick Start: AlphaFold vs Experimental Structure Repair, Relax & Homology QC"
+  description: "Fast 3D structure onboarding workflow (~1 min): fetch human hemoglobin alpha from AlphaFold DB (P69905) and experimental crystal ubiquitin from RCSB PDB (1UBQ), repair and minimize 1UBQ with PDBFixer + OpenMM, compare structures with US-align & Kabsch RMSD, inspect Foldseek PDB100 neighbors, and score DSSP, FreeSASA, Ramachandran geometry, and sequence topology."
+  author: LocalBiolab Quick Start
+nodes:
+  - id: fetch_af_hba1
+    tool_id: alphafold-db-fetch
+    mode: online
+    parameters:
+      uniprot_accession: "P69905"
+      structure_format: "cif"
+  - id: fetch_pdb_ubq
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "1UBQ"
+      structure_format: "cif"
+      chain_index: 1
+  - id: repair_pdb
+    tool_id: pdbfixer-prep
+    mode: local
+    parameters:
+      ph: 7.0
+      remove_heterogens: "remove_all"
+      add_missing_residues: true
+      add_missing_atoms: true
+      add_hydrogens: true
+      replace_nonstandard: true
+      keep_chains: "A"
+  - id: relax_structure
+    tool_id: openmm-relax
+    mode: local
+    cpu_cores: 4
+    parameters:
+      forcefield: "amber14-all.xml"
+      solvent_model: "implicit_gbn2"
+      max_iterations: 200
+      md_steps: 0
+      temperature_k: 300.0
+      platform: "auto"
+  - id: compare_relax_rmsd
+    tool_id: structure-rmsd
+    mode: local
+    parameters:
+      ref_chain: "A"
+      mobile_chain: "A"
+  - id: align_usalign
+    tool_id: usalign-align
+    mode: local
+    parameters:
+      mol_type: "prot"
+      multimer_mode: "monomer"
+      fast_mode: false
+  - id: foldseek_pdb100
+    tool_id: foldseek-search
+    mode: online
+    parameters:
+      database: "pdb100"
+      search_mode: "3diaa"
+      evalue: 0.001
+      max_hits: 50
+      poll_interval_s: 5
+      timeout_s: 600
+  - id: assign_dssp
+    tool_id: dssp-secstruct
+    mode: local
+    parameters:
+      chain_filter: ""
+  - id: compute_sasa
+    tool_id: freesasa-sasa
+    mode: local
+    parameters:
+      algorithm: "LeeRichards"
+      probe_radius: 1.4
+      n_slices: 20
+      include_hetatm: false
+  - id: check_ramachandran
+    tool_id: ramachandran-qc
+    mode: local
+    parameters:
+      chain: ""
+      clash_cutoff_a: 2.2
+  - id: check_af_topology
+    tool_id: protein-topology
+    mode: local
+    parameters:
+      tm_window: 19
+      tm_hydropathy_cutoff: 1.6
+      sp_max_length: 40
+edges:
+  - from_node: fetch_pdb_ubq
+    from_port: structure
+    to_node: repair_pdb
+    to_port: structure
+  - from_node: repair_pdb
+    from_port: fixed_pdb
+    to_node: relax_structure
+    to_port: structure
+  - from_node: repair_pdb
+    from_port: fixed_pdb
+    to_node: compare_relax_rmsd
+    to_port: reference_structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: compare_relax_rmsd
+    to_port: mobile_structure
+  - from_node: repair_pdb
+    from_port: fixed_pdb
+    to_node: align_usalign
+    to_port: reference_structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: align_usalign
+    to_port: mobile_structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: assign_dssp
+    to_port: structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: compute_sasa
+    to_port: structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: check_ramachandran
+    to_port: structure
+  - from_node: fetch_af_hba1
+    from_port: structure
+    to_node: foldseek_pdb100
+    to_port: query_structure
+  - from_node: fetch_af_hba1
+    from_port: sequence
+    to_node: check_af_topology
+    to_port: sequences
+layout:
+  fetch_pdb_ubq: { x: 80, y: 180 }
+  repair_pdb: { x: 380, y: 180 }
+  relax_structure: { x: 680, y: 180 }
+  compare_relax_rmsd: { x: 980, y: 60 }
+  align_usalign: { x: 980, y: 210 }
+  assign_dssp: { x: 980, y: 360 }
+  compute_sasa: { x: 980, y: 510 }
+  check_ramachandran: { x: 980, y: 660 }
+  fetch_af_hba1: { x: 80, y: 450 }
+  foldseek_pdb100: { x: 380, y: 420 }
+  check_af_topology: { x: 380, y: 580 }

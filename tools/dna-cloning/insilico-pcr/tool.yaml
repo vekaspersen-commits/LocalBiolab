@@ -1,0 +1,117 @@
+schema_version: "1.0"
+id: insilico-pcr
+name: In-Silico PCR Amplicon Simulator
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Simulates PCR amplification against a linear or circular DNA template using designed or pasted forward/reverse primers and extracts exact amplicon sequences.
+  when_to_use: Use after PCR Primer Designer (or before Restriction Digest) to verify that your primers bind specifically, produce a single expected band size, and check for off-target amplicons.
+  citation: "LocalBiolab Wet-Lab Simulation Utility"
+  docs_url: "https://en.wikipedia.org/wiki/In_silico_PCR"
+ports:
+  inputs:
+    - name: template_dna
+      label: Template DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: primers_fasta
+      label: Optional Primers FASTA (from Primer Designer)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: false
+  outputs:
+    - name: amplicons_fasta
+      label: Predicted PCR Amplicon Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: pcr_amplicons.fasta
+    - name: amplicons_table
+      label: Predicted Amplicons & Binding Sites (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: pcr_amplicons.tsv
+    - name: summary_report
+      label: In-Silico PCR Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: pcr_summary.json
+parameters:
+  - name: forward_primer
+    label: Forward Primer (5'->3', Optional Override)
+    type: string
+    default: ""
+    help: Paste a 5'->3' forward primer sequence (leave blank to automatically use the first forward primer from the wired Primers FASTA).
+  - name: reverse_primer
+    label: Reverse Primer (5'->3', Optional Override)
+    type: string
+    default: ""
+    help: Paste a 5'->3' reverse primer sequence (leave blank to automatically use the first reverse primer from the wired Primers FASTA).
+  - name: max_mismatches
+    label: Max Allowed Primer Mismatches
+    type: integer
+    default: 1
+    min: 0
+    max: 5
+    help: Number of mismatches tolerated in the primer binding region (0 = exact match only; 1-2 catches likely off-target sites).
+  - name: min_amplicon_bp
+    label: Min Amplicon Size (bp)
+    type: integer
+    default: 50
+    min: 20
+    max: 10000
+    help: Shortest PCR product length reported.
+  - name: max_amplicon_bp
+    label: Max Amplicon Size (bp)
+    type: integer
+    default: 10000
+    min: 50
+    max: 100000
+    help: Longest PCR product length reported.
+  - name: circular_template
+    label: Circular Plasmid Template
+    type: boolean
+    default: false
+    help: Enable when amplifying from a circular plasmid so primers spanning the sequence origin wrap around cleanly.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/pcr.py"
+      - "--template"
+      - "{inputs.template_dna}"
+      - "--primers-fasta={inputs.primers_fasta}"
+      - "--fasta-out"
+      - "{outputs.amplicons_fasta}"
+      - "--table-out"
+      - "{outputs.amplicons_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--fwd={params.forward_primer}"
+      - "--rev={params.reverse_primer}"
+      - "--max-mismatches={params.max_mismatches}"
+      - "--min-len={params.min_amplicon_bp}"
+      - "--max-len={params.max_amplicon_bp}"
+      - "--circular={params.circular_template}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 55
+      db_size_gb: 0
+license: MIT

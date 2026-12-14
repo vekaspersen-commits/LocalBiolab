@@ -1,0 +1,104 @@
+schema_version: "1.0"
+id: enzyme-kinetics-assay
+name: Enzyme Kinetics & Dose-Response Fitter
+version: "1.0.0"
+category: analysis
+description:
+  summary: Fits Michaelis-Menten (Km, Vmax), Hill dose-response (EC50, Hill slope), or logistic growth curves (mu, carrying capacity) across wet-lab assay replicates using non-linear least squares.
+  when_to_use: Use on plate-reader enzyme substrate curves, biosensor response curves (like Cocktail Control), or OD600 bacterial growth curves exported as CSV or TSV.
+  citation: "Virtanen et al., Nat. Methods 2020 (SciPy curve_fit); Michaelis & Menten 1913"
+  docs_url: "https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.curve_fit.html"
+ports:
+  inputs:
+    - name: assay_table
+      label: Assay / Plate-Reader Data (TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: fit_parameters
+      label: Fitted Kinetic / Curve Parameters (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: kinetics_fit_params.tsv
+    - name: kinetics_plot
+      label: Fitted Curve & Replicate Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: kinetics_curve.png
+    - name: summary_report
+      label: Kinetics Fit Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: kinetics_summary.json
+parameters:
+  - name: model_type
+    label: Kinetic / Assay Model
+    type: enum
+    default: "michaelis_menten"
+    options: ["michaelis_menten", "hill_dose_response", "logistic_growth"]
+    help: "michaelis_menten fits V = Vmax*S/(Km+S); hill_dose_response fits 4-parameter Hill EC50; logistic_growth fits bacterial OD600 growth rate and carrying capacity."
+  - name: x_column
+    label: X-Axis Column ('auto' or name)
+    type: string
+    default: "auto"
+    help: Column containing substrate concentration, ligand dose, or time ('auto' uses the first numeric column).
+  - name: x_label
+    label: X-Axis Label
+    type: string
+    default: "Substrate Concentration (mM)"
+    help: Axis label shown on the X-axis of the fitted plot.
+  - name: y_label
+    label: Y-Axis Label
+    type: string
+    default: "Initial Velocity (uM/min)"
+    help: Axis label shown on the Y-axis of the fitted plot.
+  - name: plot_title
+    label: Plot Title
+    type: string
+    default: "Enzyme Kinetics Fit"
+    help: Title displayed at the top of the fitted kinetics plot.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pandas: ">=2.1"
+        numpy: ">=1.26"
+        scipy: ">=1.11"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/fit_kinetics.py"
+      - "--input"
+      - "{inputs.assay_table}"
+      - "--params-out"
+      - "{outputs.fit_parameters}"
+      - "--plot-out"
+      - "{outputs.kinetics_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--model={params.model_type}"
+      - "--x-col={params.x_column}"
+      - "--x-label={params.x_label}"
+      - "--y-label={params.y_label}"
+      - "--title={params.plot_title}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: MIT

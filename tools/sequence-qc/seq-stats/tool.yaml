@@ -1,0 +1,111 @@
+schema_version: "1.0"
+id: seq-stats
+name: Sequence & Alignment Statistics
+version: "1.0.0"
+category: sequence-qc
+description:
+  summary: Summarizes sequence counts, percentage shares across residue length ranges (such as 480-520 aa), duplicate fraction, gap fraction, and residue composition for any sequence or alignment file.
+  when_to_use: Attach after homology search (jackhmmer), length filtering, CD-HIT clustering, or MSA alignment/trimming to verify dataset counts, length distributions, and QC metrics before downstream modeling.
+  citation: "LocalBiolab Sequence QC Utility (2026)"
+  docs_url: "https://en.wikipedia.org/wiki/FASTA_format"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Sequences or Alignment
+      type: bio.any
+      cardinality: multi
+      required: true
+    - name: reference_sequence
+      label: Reference Sequence (Optional)
+      type: bio.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: length_bins
+      label: Length Range Shares (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: length_bins.tsv
+    - name: general_stats
+      label: General Dataset Statistics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: general_stats.tsv
+    - name: distribution_plot
+      label: Length Distribution & Composition Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: seq_stats_distribution.png
+    - name: summary_report
+      label: Full Sequence Statistics (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: seq_stats_summary.json
+parameters:
+  - name: bin_width
+    label: Length Bin Width (0 = auto)
+    type: integer
+    default: 40
+    min: 0
+    max: 5000
+    help: Width of each residue/base length range (e.g. 40 produces buckets like 440-480 aa, 480-520 aa). Set to 0 to automatically choose a clean step around 8-10 bins.
+  - name: custom_ranges
+    label: Custom Length Ranges (Optional)
+    type: string
+    default: ""
+    help: Optional comma-separated length ranges overriding Bin Width (e.g. '<440, 440-480, 480-520, >520').
+  - name: strip_gaps
+    label: Ignore Gap Characters ('-' / '.')
+    type: boolean
+    default: true
+    help: Measure true biological sequence length by ignoring alignment gap symbols ('-' and '.'); disable only to count padded alignment columns.
+  - name: unit_label
+    label: Length Unit
+    type: enum
+    default: "auto"
+    options: ["auto", "aa", "nt"]
+    help: Label sequence lengths in amino acids ('aa') or nucleotides ('nt'); 'auto' detects automatically from sequence letters.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/stats.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--reference={inputs.reference_sequence}"
+      - "--bins-out"
+      - "{outputs.length_bins}"
+      - "--stats-out"
+      - "{outputs.general_stats}"
+      - "--plot-out"
+      - "{outputs.distribution_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--bin-width={params.bin_width}"
+      - "--custom-ranges={params.custom_ranges}"
+      - "--strip-gaps={params.strip_gaps}"
+      - "--unit={params.unit_label}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 180
+      db_size_gb: 0
+license: MIT

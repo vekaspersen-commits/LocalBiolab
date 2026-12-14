@@ -1,0 +1,162 @@
+schema_version: "1.0"
+metadata:
+  name: "Flagship 3: Full-Stack De Novo Binder, Pocket & Antibody Design"
+  description: "Dual-track generative protein engineering campaign: (1) De novo small-molecule pocket generation around ligand OQO (7V11) with RFdiffusion All-Atom, sidechain-aware sequence design with LigandMPNN, scaffold inverse folding with ProteinMPNN, and cross-validation with Boltz & OpenFold3; (2) De novo nanobody binder design against PD-L1 (5O45) using RFantibody, AntiFold CDR sequence design, IMGT CDR annotation (AbNumber), and PRODIGY complex affinity prediction."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: fetch_ligand_complex
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "7V11"
+      structure_format: "pdb"
+      chain_index: 1
+  - id: generate_pocket
+    tool_id: rfdiffusion-aa
+    mode: local
+    cpu_cores: 4
+    pause_after: true
+    parameters:
+      ligand_resname: "OQO"
+      contigs: "120-120"
+      num_designs: 2
+      diffusion_steps: 50
+      deterministic: true
+      compute_device: "auto"
+  - id: design_pocket_seqs
+    tool_id: ligandmpnn
+    mode: local
+    cpu_cores: 4
+    parameters:
+      design_scope: "auto_ligand_pocket"
+      pocket_radius_angstrom: 6.0
+      num_designs: 8
+      sampling_temp: 0.1
+      pack_side_chains: true
+      seed: 42
+  - id: redesign_scaffold
+    tool_id: proteinmpnn
+    mode: local
+    parameters:
+      num_seq_per_target: 8
+      sampling_temp: 0.1
+  - id: cofold_boltz
+    tool_id: boltz-cofold
+    mode: local
+    parameters:
+      predict_affinity: false
+      use_msa_server: true
+  - id: fold_openfold3
+    tool_id: openfold3
+    mode: local
+    parameters:
+      use_msa_server: true
+  - id: fetch_antigen
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "5O45"
+      structure_format: "pdb"
+      chain_index: 1
+  - id: clean_antigen
+    tool_id: pdbfixer-prep
+    mode: local
+    parameters:
+      ph: 7.4
+      remove_heterogens: "remove_all"
+      add_missing_residues: false
+      add_missing_atoms: true
+      add_hydrogens: true
+      replace_nonstandard: true
+      keep_chains: "A"
+  - id: design_nanobody
+    tool_id: rfantibody
+    mode: local
+    cpu_cores: 4
+    parameters:
+      antibody_format: "nanobody"
+      design_loops: "H1:7,H2:6,H3:5-13"
+      hotspot_residues: ""
+      num_designs: 2
+      diffusion_steps: 50
+      compute_device: "auto"
+  - id: design_cdr_seqs
+    tool_id: antifold
+    mode: local
+    cpu_cores: 4
+    parameters:
+      heavy_chain: "H"
+      light_chain: ""
+      antigen_chain: "T"
+      regions: "CDR1 CDR2 CDR3"
+      num_seq_per_target: 8
+      sampling_temp: 0.2
+  - id: annotate_cdrs
+    tool_id: abnumber-cdr
+    mode: local
+    parameters:
+      scheme: "imgt"
+      cdr_definition: "imgt"
+  - id: score_interface_affinity
+    tool_id: prodigy-affinity
+    mode: local
+    parameters:
+      selection_a: "T"
+      selection_b: "H"
+      temperature_c: 25.0
+      distance_cutoff: 5.5
+      acc_threshold: 0.05
+edges:
+  - from_node: fetch_ligand_complex
+    from_port: structure
+    to_node: generate_pocket
+    to_port: input_pdb
+  - from_node: generate_pocket
+    from_port: best_backbone
+    to_node: design_pocket_seqs
+    to_port: structure
+  - from_node: fetch_ligand_complex
+    from_port: structure
+    to_node: redesign_scaffold
+    to_port: structure
+  - from_node: design_pocket_seqs
+    from_port: designed_sequences
+    to_node: cofold_boltz
+    to_port: sequence
+  - from_node: redesign_scaffold
+    from_port: designed_sequences
+    to_node: fold_openfold3
+    to_port: sequence
+  - from_node: fetch_antigen
+    from_port: structure
+    to_node: clean_antigen
+    to_port: structure
+  - from_node: clean_antigen
+    from_port: fixed_pdb
+    to_node: design_nanobody
+    to_port: target_antigen
+  - from_node: design_nanobody
+    from_port: best_complex
+    to_node: design_cdr_seqs
+    to_port: structure
+  - from_node: design_nanobody
+    from_port: best_complex
+    to_node: score_interface_affinity
+    to_port: complex_structure
+  - from_node: design_cdr_seqs
+    from_port: designed_sequences
+    to_node: annotate_cdrs
+    to_port: sequences
+layout:
+  fetch_ligand_complex: { x: 80, y: 140 }
+  generate_pocket: { x: 380, y: 90 }
+  design_pocket_seqs: { x: 680, y: 90 }
+  cofold_boltz: { x: 980, y: 90 }
+  redesign_scaffold: { x: 380, y: 260 }
+  fold_openfold3: { x: 680, y: 260 }
+  fetch_antigen: { x: 80, y: 470 }
+  clean_antigen: { x: 380, y: 470 }
+  design_nanobody: { x: 680, y: 470 }
+  design_cdr_seqs: { x: 980, y: 420 }
+  score_interface_affinity: { x: 980, y: 580 }
+  annotate_cdrs: { x: 1280, y: 420 }

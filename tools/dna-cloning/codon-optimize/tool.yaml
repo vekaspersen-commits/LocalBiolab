@@ -1,0 +1,94 @@
+schema_version: "1.0"
+id: codon-optimize
+name: Host Codon Optimizer & Restriction Scrubber
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Back-translates protein sequences or re-optimizes DNA coding sequences for host expression (E. coli, S. cerevisiae, Human, P. pastoris) while scrubbing BioBrick and Golden Gate sites.
+  when_to_use: Use after protein design (ThermoMPNN / ProteinMPNN) or before DNA synthesis/cloning to generate cloning-ready DNA sequences free of EcoRI/XbaI/SpeI/PstI/BsaI/BsmBI cut sites.
+  citation: "Sharp & Li, NAR 1987 (CAI); iGEM BioBrick RFC 10 / MoClo Standard"
+  docs_url: "https://parts.igem.org/Help:Standards/Assembly/RFC10"
+ports:
+  inputs:
+    - name: input_sequence
+      label: Protein or Coding DNA Sequence (FASTA)
+      type: sequence.any.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: optimized_dna
+      label: Codon-Optimized DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: optimized_dna.fasta
+    - name: codon_report
+      label: Codon Usage & Site Removal Report (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: codon_report.tsv
+    - name: summary_report
+      label: Optimization Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: codon_summary.json
+parameters:
+  - name: host_organism
+    label: Expression Host Organism
+    type: enum
+    default: "e_coli_k12"
+    options: ["e_coli_k12", "s_cerevisiae", "h_sapiens", "p_pastoris"]
+    help: Select the organism whose preferred high-expression codon table will be used for optimization.
+  - name: avoid_biobrick_sites
+    label: Scrub BioBrick RFC 10 Sites
+    type: boolean
+    default: true
+    help: Synonymously mutate codons to remove internal EcoRI (GAATTC), XbaI (TCTAGA), SpeI (ACTAGT), and PstI (CTGCAG) sites.
+  - name: avoid_golden_gate
+    label: Scrub Golden Gate Sites (BsaI / BsmBI)
+    type: boolean
+    default: true
+    help: Synonymously mutate codons to remove internal BsaI (GGTCTC/GAGACC) and BsmBI (CGTCTC/GAGACG) Type IIS sites.
+  - name: add_stop_codon
+    label: Append Terminal Stop Codon
+    type: boolean
+    default: true
+    help: Append the host's preferred stop codon (TAA or TGA) at the 3' end if not already present.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/optimize.py"
+      - "--in"
+      - "{inputs.input_sequence}"
+      - "--dna-out"
+      - "{outputs.optimized_dna}"
+      - "--table-out"
+      - "{outputs.codon_report}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--host={params.host_organism}"
+      - "--avoid-biobrick={params.avoid_biobrick_sites}"
+      - "--avoid-golden-gate={params.avoid_golden_gate}"
+      - "--add-stop={params.add_stop_codon}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.1
+        recommended: 0.25
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 80
+      db_size_gb: 0
+license: MIT

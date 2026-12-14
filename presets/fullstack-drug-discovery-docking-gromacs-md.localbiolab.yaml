@@ -1,0 +1,238 @@
+schema_version: "1.0"
+metadata:
+  name: "Flagship 2: Full-Stack Drug Discovery, Docking & GROMACS MD"
+  description: "End-to-end receptor-ligand campaign on hen egg-white lysozyme + cognate substrate NAG (or any receptor/SMILES pair): repair receptor (PDBFixer), predict druggable pockets (P2Rank + fpocket), generate 3D ligand conformers & check ADMET liabilities, prepare AutoGrid4 docking box, run AutoDock-GPU & AutoDock Vina, inspect PLIP contacts & Cyscore affinity (pause point before heavy MD), parameterize top docked pose with ACPYPE GAFF2, solvate/ionize, and run 4-stage GROMACS MD (EM -> NVT -> NPT -> Production) + Stability Dashboard."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: fetch_receptor
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "1LYZ"
+      structure_format: "cif"
+      chain_index: 1
+  - id: repair_receptor
+    tool_id: pdbfixer-prep
+    mode: local
+    parameters:
+      ph: 7.4
+      remove_heterogens: "remove_all"
+      add_missing_residues: true
+      add_missing_atoms: true
+      add_hydrogens: true
+      replace_nonstandard: true
+      keep_chains: "A"
+  - id: detect_p2rank
+    tool_id: p2rank-pockets
+    mode: local
+    cpu_cores: 4
+    parameters:
+      config_profile: "default"
+  - id: detect_fpocket
+    tool_id: fpocket-detect
+    mode: local
+    parameters:
+      min_alpha_spheres: 35
+  - id: build_ligand
+    tool_id: smiles-ligand
+    mode: local
+    parameters:
+      smiles: "CC(=O)N[C@H]1[C@@H](O)O[C@H](CO)[C@@H](O)[C@@H]1O"
+      ligand_name: "NAG"
+      ph: 7.4
+      conformer_quality: "med"
+  - id: check_admet
+    tool_id: ligand-admet
+    mode: local
+    parameters:
+      smiles: "CC(=O)N[C@H]1[C@@H](O)O[C@H](CO)[C@@H](O)[C@@H]1O"
+      ligand_name: "NAG"
+  - id: prep_docking
+    tool_id: autodock-prep
+    mode: local
+    parameters:
+      ligand_smiles: "CC(=O)N[C@H]1[C@@H](O)O[C@H](CO)[C@@H](O)[C@@H]1O"
+      box_mode: "fpocket"
+      pocket_rank: 1
+      auto_fit_pocket_size: true
+      box_size_angstrom: 22.0
+      box_padding_angstrom: 6.0
+      ph: 7.4
+  - id: dock_gpu
+    tool_id: autodock-gpu
+    mode: local
+    pause_after: true
+    parameters:
+      nrun: 20
+      max_evals: 2500000
+      heuristics: true
+      seed: 42
+      top_n_poses: 5
+      min_pose_rmsd: 2.0
+      pocket_cutoff_angstrom: 4.5
+  - id: dock_vina
+    tool_id: autodock-vina
+    mode: local
+    cpu_cores: 4
+    parameters:
+      exhaustiveness: 8
+      num_modes: 9
+      auto_box_if_no_grid: true
+      center_x: 0.0
+      center_y: 0.0
+      center_z: 0.0
+      box_size_angstrom: 24.0
+      seed: 42
+  - id: profile_plip
+    tool_id: plip-interactions
+    mode: local
+    cpu_cores: 2
+    parameters:
+      keep_mod: false
+      dnareceptor: false
+  - id: score_cyscore
+    tool_id: cyscore
+    mode: local
+    parameters:
+      ligand_resname: ""
+      add_hydrogens: true
+      ph: 7.4
+      generate_surface: false
+      max_poses: 0
+  - id: prep_md_ligand
+    tool_id: gromacs-ligand-prep
+    mode: local
+    parameters:
+      charge_method: "bcc"
+      atom_type: "gaff2"
+      ph: 7.4
+      net_charge: "auto"
+      residue_name: "LIG"
+  - id: prep_md_system
+    tool_id: gromacs-system-prep
+    mode: local
+    parameters:
+      forcefield: "amber99sb-ildn"
+      water_model: "tip3p"
+      box_type: "dodecahedron"
+      box_distance_nm: 1.0
+      salt_conc_m: 0.15
+      ignore_hydrogens: true
+      ligand_placement: "preserve_coords"
+  - id: run_md
+    tool_id: gromacs-md
+    mode: local
+    cpu_cores: 4
+    parameters:
+      production_ns: 0.25
+      nvt_ps: 50.0
+      npt_ps: 50.0
+      em_steps: 25000
+      temperature_k: 300.0
+      pressure_bar: 1.0
+      timestep_fs: 2.0
+      compute_device: "auto"
+      movie_frames: 50
+  - id: analyze_stability
+    tool_id: gromacs-stability
+    mode: local
+    parameters:
+      equilibration_skip_pct: 10.0
+      rmsd_stable_cutoff_nm: 0.35
+edges:
+  - from_node: fetch_receptor
+    from_port: structure
+    to_node: repair_receptor
+    to_port: structure
+  - from_node: repair_receptor
+    from_port: fixed_pdb
+    to_node: detect_p2rank
+    to_port: structure
+  - from_node: repair_receptor
+    from_port: fixed_pdb
+    to_node: detect_fpocket
+    to_port: structure
+  - from_node: repair_receptor
+    from_port: fixed_pdb
+    to_node: prep_docking
+    to_port: receptor_structure
+  - from_node: detect_p2rank
+    from_port: pockets_table
+    to_node: prep_docking
+    to_port: pockets_table
+  - from_node: build_ligand
+    from_port: ligand_sdf
+    to_node: check_admet
+    to_port: ligand_file
+  - from_node: build_ligand
+    from_port: ligand_sdf
+    to_node: prep_docking
+    to_port: ligand_file
+  - from_node: prep_docking
+    from_port: grid_fld
+    to_node: dock_gpu
+    to_port: grid_fld
+  - from_node: prep_docking
+    from_port: ligand_pdbqt
+    to_node: dock_gpu
+    to_port: ligand_pdbqt
+  - from_node: prep_docking
+    from_port: receptor_pdbqt
+    to_node: dock_gpu
+    to_port: receptor_pdbqt
+  - from_node: prep_docking
+    from_port: receptor_pdbqt
+    to_node: dock_vina
+    to_port: receptor_pdbqt
+  - from_node: prep_docking
+    from_port: ligand_pdbqt
+    to_node: dock_vina
+    to_port: ligand_pdbqt
+  - from_node: prep_docking
+    from_port: grid_fld
+    to_node: dock_vina
+    to_port: grid_fld
+  - from_node: dock_gpu
+    from_port: best_pose
+    to_node: profile_plip
+    to_port: complex_structure
+  - from_node: dock_gpu
+    from_port: best_pose
+    to_node: score_cyscore
+    to_port: complex_or_receptor
+  - from_node: dock_gpu
+    from_port: best_ligand
+    to_node: prep_md_ligand
+    to_port: ligand
+  - from_node: repair_receptor
+    from_port: fixed_pdb
+    to_node: prep_md_system
+    to_port: enzyme
+  - from_node: prep_md_ligand
+    from_port: ligand_bundle
+    to_node: prep_md_system
+    to_port: ligand_bundle
+  - from_node: prep_md_system
+    from_port: system_bundle
+    to_node: run_md
+    to_port: system_bundle
+  - from_node: run_md
+    from_port: trajectory_bundle
+    to_node: analyze_stability
+    to_port: trajectory_bundle
+layout:
+  fetch_receptor: { x: 80, y: 200 }
+  repair_receptor: { x: 370, y: 200 }
+  detect_p2rank: { x: 660, y: 80 }
+  detect_fpocket: { x: 660, y: 230 }
+  build_ligand: { x: 370, y: 420 }
+  check_admet: { x: 660, y: 530 }
+  prep_docking: { x: 960, y: 260 }
+  dock_gpu: { x: 1260, y: 180 }
+  dock_vina: { x: 1260, y: 380 }
+  profile_plip: { x: 1560, y: 60 }
+  score_cyscore: { x: 1560, y: 210 }
+  prep_md_ligand: { x: 1560, y: 360 }
+  prep_md_system: { x: 1860, y: 280 }
+  run_md: { x: 2150, y: 280 }
+  analyze_stability: { x: 2440, y: 280 }

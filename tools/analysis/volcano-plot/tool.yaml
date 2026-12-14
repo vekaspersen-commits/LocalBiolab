@@ -1,0 +1,128 @@
+schema_version: "1.0"
+id: volcano-plot
+name: Volcano & MA Plot Studio
+version: "1.0.0"
+category: analysis
+description:
+  summary: Generates publication-ready Volcano and MA plots with automatic threshold coloring, top-hit gene labels, and a filtered significant hits table from any differential expression TSV or CSV.
+  when_to_use: Use after Differential Expression & Fold-Change Stats (or directly on an imported TSV/CSV from Excel, MaxQuant, or R) to visualize up/down-regulated hits and pass significant genes to Pathway Enrichment.
+  citation: "Cui & Churchill, Genome Biology 2003 (Volcano Plot)"
+  docs_url: "https://matplotlib.org/"
+ports:
+  inputs:
+    - name: de_table
+      label: Differential Expression Results (TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: volcano_plot
+      label: Volcano Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: volcano_plot.png
+    - name: ma_plot
+      label: MA Fold-Change vs Intensity Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: ma_plot.png
+    - name: significant_hits
+      label: Filtered Significant Hits (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: significant_hits.tsv
+    - name: summary_report
+      label: Volcano Analysis Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: volcano_summary.json
+parameters:
+  - name: gene_column
+    label: Feature / Gene Column ('auto' or name)
+    type: string
+    default: "auto"
+    help: Column containing gene symbols or feature IDs ('auto' detects gene/symbol/id or uses column 1).
+  - name: lfc_column
+    label: Log2 Fold-Change Column ('auto' or name)
+    type: string
+    default: "auto"
+    help: Column containing log2 fold-change values ('auto' matches log2FoldChange, log2FC, lfc, etc.).
+  - name: pval_column
+    label: P-Value / FDR Column ('auto' or name)
+    type: string
+    default: "auto"
+    help: Column containing adjusted or raw p-values ('auto' prefers padj/fdr, then pvalue).
+  - name: lfc_cutoff
+    label: Log2 Fold-Change Cutoff
+    type: number
+    default: 1.0
+    min: 0.0
+    max: 10.0
+    help: Absolute log2FC threshold (1.0 = 2-fold change) drawn as vertical dashed lines.
+  - name: pval_cutoff
+    label: P-Value / FDR Cutoff
+    type: number
+    default: 0.05
+    min: 0.0000000001
+    max: 0.5
+    help: Statistical significance threshold drawn as the horizontal dashed cutoff line.
+  - name: top_labels
+    label: Top Hit Labels to Annotate
+    type: integer
+    default: 15
+    min: 0
+    max: 50
+    help: Number of most significant hits annotated directly on the Volcano plot.
+  - name: plot_title
+    label: Plot Title
+    type: string
+    default: "Differential Expression Volcano Plot"
+    help: Title displayed at the top of the generated Volcano plot.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pandas: ">=2.1"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/plot_volcano.py"
+      - "--input"
+      - "{inputs.de_table}"
+      - "--volcano-out"
+      - "{outputs.volcano_plot}"
+      - "--ma-out"
+      - "{outputs.ma_plot}"
+      - "--hits-out"
+      - "{outputs.significant_hits}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--gene-col={params.gene_column}"
+      - "--lfc-col={params.lfc_column}"
+      - "--pval-col={params.pval_column}"
+      - "--lfc-cutoff={params.lfc_cutoff}"
+      - "--pval-cutoff={params.pval_cutoff}"
+      - "--top-labels={params.top_labels}"
+      - "--title={params.plot_title}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 180
+      db_size_gb: 0
+license: MIT

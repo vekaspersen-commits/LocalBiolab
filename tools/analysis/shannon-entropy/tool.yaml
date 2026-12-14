@@ -1,0 +1,98 @@
+schema_version: "1.0"
+id: shannon-entropy
+name: Shannon Entropy & Conservation
+version: "1.0.0"
+category: analysis
+description:
+  summary: Computes sequence-weighted per-residue Shannon entropy (bits) and gap-adjusted conservation scores, generating both a ranked TSV table and a high-DPI sequence conservation plot.
+  when_to_use: Use after trimAl (especially with Trim to Reference enabled) to pinpoint evolutionarily conserved catalytic and structural positions.
+  citation: "Shannon, Bell Syst. Tech. J. 1948; Valdar, Proteins 2002"
+  docs_url: "https://en.wikipedia.org/wiki/Sequence_conservation"
+ports:
+  inputs:
+    - name: alignment
+      label: Trimmed Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: conservation_table
+      label: Residue Shannon Entropy & Conservation (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: shannon_conservation.tsv
+    - name: entropy_plot
+      label: Shannon Entropy & Conservation Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: shannon_entropy.png
+    - name: summary_report
+      label: Conservation Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: entropy_summary.json
+parameters:
+  - name: reweight_threshold
+    label: Sequence Reweighting Identity
+    type: number
+    default: 0.8
+    min: 0.5
+    max: 1.0
+    help: Sequences at or above this fractional identity are downweighted so closely related clusters do not dominate conservation scores (0.8 is standard).
+  - name: conserved_cutoff
+    label: Highly Conserved Score Cutoff
+    type: number
+    default: 0.72
+    min: 0.3
+    max: 0.99
+    help: Minimum conservation score (0 to 1) required to label a position as Highly Conserved in the summary and plot.
+  - name: max_gap_warning
+    label: High-Gap Column Threshold
+    type: number
+    default: 0.5
+    min: 0.05
+    max: 0.99
+    help: Columns exceeding this weighted gap fraction are classified as Gappy.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/analyze.py"
+      - "--alignment"
+      - "{inputs.alignment}"
+      - "--table-out"
+      - "{outputs.conservation_table}"
+      - "--plot-out"
+      - "{outputs.entropy_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--reweight-threshold"
+      - "{params.reweight_threshold}"
+      - "--conserved-cutoff"
+      - "{params.conserved_cutoff}"
+      - "--max-gap"
+      - "{params.max_gap_warning}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: MIT

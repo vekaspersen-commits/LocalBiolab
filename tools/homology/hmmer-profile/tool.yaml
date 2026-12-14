@@ -1,0 +1,92 @@
+schema_version: "1.0"
+id: hmmer-profile
+name: HMMER Profile Builder & Search
+version: "1.0.0"
+category: homology
+description:
+  summary: Builds a statistical Hidden Markov Model (.hmm) family profile from any protein multiple sequence alignment (hmmbuild) and optionally searches target sequences for remote homologs (hmmsearch).
+  when_to_use: Use after aligning homologs (MAFFT/MUSCLE/trimAl) to save a reusable .hmm domain profile or screen new candidate sequences with sensitive profile-HMM E-values.
+  citation: "Eddy, PLoS Comput. Biol. 2011 (HMMER3 Accelerated Profile HMM Search)"
+  docs_url: "http://hmmer.org/documentation.html"
+ports:
+  inputs:
+    - name: alignment
+      label: Input Multiple Sequence Alignment
+      type: alignment.any
+      cardinality: multi
+      required: true
+    - name: target_sequences
+      label: Target Protein Sequences to Search (Optional FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: false
+  outputs:
+    - name: hmm_profile
+      label: Built HMM Profile (.hmm)
+      type: profile.hmm
+      cardinality: single
+      required: true
+      filename: profile.hmm
+    - name: hits_table
+      label: HMMER Search Hits (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: hmmer_hits.tsv
+    - name: summary_report
+      label: HMMER Build & Search Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: hmmer_summary.json
+parameters:
+  - name: profile_name
+    label: Profile Family Name
+    type: string
+    default: "custom_profile"
+    help: Name stored inside the generated .hmm profile header (NAME field).
+  - name: evalue_cutoff
+    label: Search E-value Cutoff
+    type: number
+    default: 0.001
+    min: 1.0e-50
+    max: 10.0
+    help: Maximum E-value reported when Target Protein Sequences is connected.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        hmmer: ">=3.3"
+    command:
+      - "python"
+      - "{tool_dir}/run_hmmer.py"
+      - "--alignment"
+      - "{inputs.alignment}"
+      - "--targets={inputs.target_sequences}"
+      - "--hmm-out"
+      - "{outputs.hmm_profile}"
+      - "--table-out"
+      - "{outputs.hits_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--profile-name={params.profile_name}"
+      - "--evalue={params.evalue_cutoff}"
+      - "--threads"
+      - "{resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 180
+      db_size_gb: 0
+license: BSD-3-Clause

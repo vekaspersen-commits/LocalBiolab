@@ -1,0 +1,10 @@
+condition	target_ct	gapdh_ct
+Control	24.1	18.0
+Control	24.3	18.1
+Control	23.9	17.9
+Induced	20.1	18.0
+Induced	20.2	18.1
+Induced	19.9	17.9
+High_Dose	18.4	18.0
+High_Dose	18.6	18.2
+High_Dose	18.3	17.9

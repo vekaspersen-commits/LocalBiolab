@@ -1,0 +1,73 @@
+schema_version: "1.0"
+id: rcsb-pdb-fetch
+name: RCSB PDB Fetcher
+version: "1.0.0"
+category: data-input
+description:
+  summary: Downloads an enzyme or protein structure and its primary amino-acid sequence from RCSB PDB by PDB ID.
+  when_to_use: Use at the start of a pipeline when you have a 4-character PDB ID (like 4HHB or 1EMA) and want its structure or sequence locally.
+  citation: "Berman et al., Nucleic Acids Research 2000 (RCSB PDB)"
+  docs_url: "https://www.rcsb.org/docs/programmatic-access/file-download-services"
+ports:
+  inputs: []
+  outputs:
+    - name: sequence
+      label: Primary Protein Sequence (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: entry.fasta
+    - name: structure
+      label: 3D Structure File
+      type: structure.mmcif
+      cardinality: single
+      required: true
+      filename: structure.cif
+      type_from_param:
+        param: structure_format
+        map:
+          cif: structure.mmcif
+          pdb: structure.pdb
+parameters:
+  - name: pdb_id
+    label: PDB ID (4 characters)
+    type: string
+    default: "4HHB"
+    required: true
+    pattern: "^[A-Za-z0-9]{4}$"
+    help: Four-character RCSB Protein Data Bank identifier (for example 4HHB for hemoglobin or 1EMA for GFP).
+  - name: structure_format
+    label: Structure File Format
+    type: enum
+    default: "cif"
+    options: ["cif", "pdb"]
+    help: mmCIF (.cif) is the modern PDB standard; PDB (.pdb) is the legacy format needed by some older tools.
+  - name: chain_index
+    label: Chain Entry Index (1-based)
+    type: integer
+    default: 1
+    min: 1
+    max: 64
+    help: Which polymer sequence entry to keep from the PDB FASTA so downstream single-sequence tools receive one sequence.
+backends:
+  online:
+    provider: RCSB Protein Data Bank
+    adapter: adapter.py
+    network_required: true
+    limits: Public REST download endpoint; reasonable per-request usage.
+    privacy_note: Sends only the public 4-character PDB ID to files.rcsb.org and www.rcsb.org.
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+license: CC0-1.0
+upstream_constraints: Requires internet access to rcsb.org.

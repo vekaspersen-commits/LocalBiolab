@@ -1,0 +1,127 @@
+schema_version: "1.0"
+id: gromacs-system-prep
+name: GROMACS Enzyme-Ligand System Prep
+version: "2026.3"
+category: structure
+description:
+  summary: Prepares an enzyme (or enzyme-ligand complex) for GROMACS MD by generating protein topologies (pdb2gmx), merging ligand parameters, building a periodic water box, and adding neutralizing/physiological ions.
+  when_to_use: Use after PDBFixer Structure Repair (and optionally GROMACS Ligand Prep) to build a solvated, neutralized simulation box ready for GROMACS MD Simulation.
+  citation: "Abraham et al., SoftwareX 2015 (GROMACS)"
+  docs_url: "https://manual.gromacs.org/current/user-guide/index.html"
+ports:
+  inputs:
+    - name: enzyme
+      label: Enzyme Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+    - name: ligand_bundle
+      label: Optional Prepared Ligand Bundle (.tar.gz)
+      type: md.ligand_bundle
+      cardinality: single
+      required: false
+  outputs:
+    - name: system_bundle
+      label: Solvated GROMACS System Bundle (.tar.gz)
+      type: md.system_bundle
+      cardinality: single
+      required: true
+      filename: system_bundle.tar.gz
+    - name: solvated_pdb
+      label: Complex Structure Preview (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: system_preview.pdb
+    - name: summary_report
+      label: System Prep Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: system_prep_summary.json
+parameters:
+  - name: forcefield
+    label: Protein Force Field
+    type: enum
+    default: "amber99sb-ildn"
+    options: ["amber99sb-ildn", "amber99sb", "charmm27", "oplsaa"]
+    help: Protein force field passed to gmx pdb2gmx (amber99sb-ildn pairs cleanly with GAFF2/AM1-BCC ligands from GROMACS Ligand Prep).
+  - name: water_model
+    label: Explicit Water Model
+    type: enum
+    default: "tip3p"
+    options: ["tip3p", "spce", "tip4p"]
+    help: Explicit solvent model (tip3p is standard for AMBER protein-ligand simulations).
+  - name: box_type
+    label: Periodic Box Shape
+    type: enum
+    default: "dodecahedron"
+    options: ["dodecahedron", "cubic", "octahedron"]
+    help: Rhombic dodecahedron uses ~29% fewer water molecules than a cubic box for globular enzymes, speeding up MD significantly.
+  - name: box_distance_nm
+    label: Solute-to-Box Padding (nm)
+    type: number
+    default: 1.0
+    min: 0.5
+    max: 3.0
+    help: Minimum distance (nm) between the enzyme-ligand complex and the periodic box edges (1.0 nm = 10 Angstroms).
+  - name: salt_conc_m
+    label: NaCl Concentration (M)
+    type: number
+    default: 0.15
+    min: 0.0
+    max: 1.0
+    help: Target NaCl molarity after neutralizing net charge (0.15 M mimics physiological buffer; 0.0 adds counter-ions only).
+  - name: ignore_hydrogens
+    label: Rebuild Hydrogens (-ignh)
+    type: boolean
+    default: true
+    help: Let pdb2gmx strip input hydrogens and rebuild force-field-matched protonation states (recommended for PDB/PDBFixer inputs).
+  - name: ligand_placement
+    label: Ligand Placement Handling
+    type: enum
+    default: "preserve_coords"
+    options: ["preserve_coords", "auto_shift_if_clash"]
+    help: "preserve_coords keeps docked/co-crystal ligand coordinates as-is; auto_shift_if_clash moves an overlapping non-docked ligand outside the protein surface before solvation."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        gromacs: ">=2025.0"
+        biopython: ">=1.84"
+    command:
+      - "python"
+      - "{tool_dir}/prep_system.py"
+      - "--enzyme"
+      - "{inputs.enzyme}"
+      - "--ligand-bundle={inputs.ligand_bundle}"
+      - "--bundle-out"
+      - "{outputs.system_bundle}"
+      - "--pdb-out"
+      - "{outputs.solvated_pdb}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--forcefield={params.forcefield}"
+      - "--water-model={params.water_model}"
+      - "--box-type={params.box_type}"
+      - "--box-distance={params.box_distance_nm}"
+      - "--salt-conc={params.salt_conc_m}"
+      - "--ignore-hydrogens={params.ignore_hydrogens}"
+      - "--ligand-placement={params.ligand_placement}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 1.0
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 380
+      db_size_gb: 0
+license: LGPL-2.1-or-later

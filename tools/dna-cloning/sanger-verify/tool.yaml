@@ -1,0 +1,98 @@
+schema_version: "1.0"
+id: sanger-verify
+name: Sanger Sequencing Clone Verification
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Verifies cloned plasmids or PCR amplicons by quality-trimming Sanger .ab1 chromatograms (or FASTA reads), auto-detecting strand orientation, and flagging SNPs, indels, and frameshifts against a reference DNA sequence.
+  when_to_use: Use when Sanger sequencing results come back from the wet lab to confirm your cloned gene or plasmid matches the reference design with zero frameshifts or point mutations.
+  citation: "Cock et al., Bioinformatics 2009 (Biopython ABI Parser)"
+  docs_url: "https://biopython.org/"
+ports:
+  inputs:
+    - name: reference_dna
+      label: Expected Reference Plasmid / Gene (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: query_dna
+      label: Optional Sanger Read Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: false
+  outputs:
+    - name: alignment_report
+      label: Detected Mutations & Indels (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: sanger_variants.tsv
+    - name: quality_plot
+      label: Phred Quality & Variant Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: sanger_quality_map.png
+    - name: summary_report
+      label: Clone Verification Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: sanger_summary.json
+parameters:
+  - name: ab1_file_path
+    label: Sanger .ab1 Chromatogram Path (Optional)
+    type: string
+    default: ""
+    help: Path to an Applied Biosystems .ab1 trace file (if blank, aligns the wired Optional Sanger Read FASTA instead).
+  - name: min_phred_q
+    label: Minimum Phred Quality Cutoff
+    type: integer
+    default: 20
+    min: 5
+    max: 40
+    help: Minimum Phred base-call quality score (Q20 = 99% base accuracy) used to trim noisy 5'/3' ends of .ab1 traces.
+  - name: trim_ends
+    label: Auto-Trim Low-Quality Ends
+    type: boolean
+    default: true
+    help: Automatically clip low-quality bases at the start and end of .ab1 chromatograms before alignment.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+        matplotlib: ">=3.8"
+        numpy: ">=1.26"
+    command:
+      - "python"
+      - "{tool_dir}/verify_sanger.py"
+      - "--reference"
+      - "{inputs.reference_dna}"
+      - "--query={inputs.query_dna}"
+      - "--ab1-path={params.ab1_file_path}"
+      - "--table-out"
+      - "{outputs.alignment_report}"
+      - "--plot-out"
+      - "{outputs.quality_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--min-q={params.min_phred_q}"
+      - "--trim-ends={params.trim_ends}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: MIT

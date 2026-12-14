@@ -1,0 +1,93 @@
+schema_version: "1.0"
+id: smiles-ligand
+name: SMILES Ligand Input
+version: "1.0.0"
+category: data-input
+description:
+  summary: Converts any copy-pasted SMILES chemical string into ready-to-dock 3D small-molecule structures (.sdf, .mol2, and .pdb).
+  when_to_use: Drop onto the canvas and paste a ligand SMILES string (e.g., from PubChem or ChEMBL) to feed AutoDock Receptor & Ligand Prep or Cyscore Binding Affinity.
+  citation: "O'Boyle et al., J. Cheminform. 2011 (OpenBabel); Weininger, J. Chem. Inf. Comput. Sci. 1988 (SMILES)"
+  docs_url: "https://openbabel.org/"
+ports:
+  inputs: []
+  outputs:
+    - name: ligand_sdf
+      label: 3D Ligand Structure (SDF)
+      type: ligand.sdf
+      cardinality: single
+      required: true
+      filename: ligand.sdf
+    - name: ligand_mol2
+      label: 3D Ligand Structure (MOL2)
+      type: ligand.mol2
+      cardinality: single
+      required: true
+      filename: ligand.mol2
+    - name: ligand_pdb
+      label: 3D Ligand Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: ligand.pdb
+parameters:
+  - name: smiles
+    label: SMILES Notation (Paste Here)
+    type: string
+    required: true
+    default: "CC(=O)Oc1ccccc1C(=O)O"
+    help: Copy-paste any SMILES string here (default is Aspirin). Standard tab/space names after the SMILES token are stripped automatically.
+  - name: ligand_name
+    label: Ligand Name
+    type: string
+    default: "ligand"
+    help: Short name written into the SDF/MOL2 molecule title.
+  - name: ph
+    label: Protonation pH
+    type: number
+    default: 7.4
+    min: 1.0
+    max: 14.0
+    help: Target pH used by OpenBabel when adding hydrogens and protonating ionizable groups.
+  - name: conformer_quality
+    label: 3D Conformer Quality
+    type: enum
+    default: "med"
+    options: ["med", "best", "fast"]
+    help: Speed vs accuracy tradeoff for OpenBabel --gen3d 3D coordinate generation.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        openbabel: ">=3.1"
+    command:
+      - "python"
+      - "{tool_dir}/build_ligand.py"
+      - "--smiles={params.smiles}"
+      - "--name={params.ligand_name}"
+      - "--ph"
+      - "{params.ph}"
+      - "--quality"
+      - "{params.conformer_quality}"
+      - "--sdf-out"
+      - "{outputs.ligand_sdf}"
+      - "--mol2-out"
+      - "{outputs.ligand_mol2}"
+      - "--pdb-out"
+      - "{outputs.ligand_pdb}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 180
+      db_size_gb: 0
+license: GPL-2.0-or-later

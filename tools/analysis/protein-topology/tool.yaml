@@ -1,0 +1,96 @@
+schema_version: "1.0"
+id: protein-topology
+name: Signal Peptide & Transmembrane Topology
+version: "1.0.0"
+category: analysis
+description:
+  summary: Predicts N-terminal Sec signal peptides and transmembrane alpha-helices along protein sequences using Kyte-Doolittle hydropathy windows and von Heijne cleavage motifs.
+  when_to_use: Use before cloning or expressing designed proteins to check whether a construct contains a secretion signal peptide or hydrophobic transmembrane helices that complicate soluble E. coli expression.
+  citation: "Kyte & Doolittle, J. Mol. Biol. 1982; von Heijne, Nucleic Acids Res. 1986"
+  docs_url: "https://biopython.org/docs/latest/api/Bio.SeqUtils.ProtParam.html"
+ports:
+  inputs:
+    - name: sequences
+      label: Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: topology_table
+      label: Predicted Signal Peptide & TM Segments (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: protein_topology.tsv
+    - name: topology_plot
+      label: Hydropathy & Domain Topology Profile (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: topology_hydropathy_profile.png
+    - name: summary_report
+      label: Topology Prediction Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: topology_summary.json
+parameters:
+  - name: tm_window
+    label: Hydropathy Sliding Window (aa)
+    type: integer
+    default: 19
+    min: 11
+    max: 27
+    help: Window width (residues) for detecting membrane-spanning alpha-helices (19 residues approximates a lipid bilayer span).
+  - name: tm_hydropathy_cutoff
+    label: Transmembrane Hydropathy Cutoff
+    type: number
+    default: 1.6
+    min: 1.0
+    max: 2.5
+    help: Mean Kyte-Doolittle hydropathy threshold above which a window is called a transmembrane helix.
+  - name: sp_max_length
+    label: Max Signal Peptide Scan Length (aa)
+    type: integer
+    default: 40
+    min: 20
+    max: 70
+    help: N-terminal window scanned for an n-region, hydrophobic h-region, and cleavage motif.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/predict_topology.py"
+      - "--input"
+      - "{inputs.sequences}"
+      - "--table-out"
+      - "{outputs.topology_table}"
+      - "--plot-out"
+      - "{outputs.topology_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--tm-window={params.tm_window}"
+      - "--tm-cutoff={params.tm_hydropathy_cutoff}"
+      - "--sp-max-len={params.sp_max_length}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: MIT

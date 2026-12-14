@@ -1,0 +1,119 @@
+schema_version: "1.0"
+id: boltz-cofold
+name: Boltz-2 Protein & Ligand Co-Fold
+version: "2.0.0"
+category: structure
+description:
+  summary: Predicts 3D structures of protein complexes and protein-ligand complexes (with binding affinity estimates, pLDDT, and ipTM) from FASTA sequences and optional SMILES using Boltz-2.
+  when_to_use: Use after LigandMPNN, ProteinMPNN, or RFantibody to validate that your designed enzyme-substrate or antibody-antigen complex folds into the intended structure and interface before running MD.
+  citation: "Wohlwend et al., bioRxiv 2024 / 2025 (Boltz-1 / Boltz-2)"
+  docs_url: "https://github.com/jwohlwend/boltz"
+ports:
+  inputs:
+    - name: sequence
+      label: Target Protein Chain(s) (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: predicted_cif
+      label: Predicted Complex Structure (mmCIF)
+      type: structure.mmcif
+      cardinality: single
+      required: true
+      filename: boltz_model_0.cif
+    - name: predicted_pdb
+      label: Predicted Complex Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: boltz_model_0.pdb
+    - name: confidence_report
+      label: Confidence & Affinity Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: boltz_confidence.json
+parameters:
+  - name: ligand_smiles
+    label: Optional Co-Fold Ligand (SMILES)
+    type: string
+    default: ""
+    help: Optional small-molecule SMILES string to co-fold alongside your protein sequence(s) (leave blank for protein/antibody-only prediction).
+  - name: predict_affinity
+    label: Estimate Ligand Binding Affinity
+    type: boolean
+    default: true
+    help: When a Ligand SMILES is supplied, ask Boltz-2 to also output predicted binding affinity / IC50 estimates.
+  - name: use_msa_server
+    label: Query ColabFold MSA Server
+    type: boolean
+    default: true
+    help: Automatically generate evolutionary MSAs via the public MMseqs2 server (recommended for accurate folding).
+  - name: diffusion_samples
+    label: Diffusion Samples
+    type: integer
+    default: 1
+    min: 1
+    max: 5
+    help: Number of structure samples generated (best-ranked model_0 is exported).
+  - name: recycling_steps
+    label: Recycling Steps
+    type: integer
+    default: 3
+    min: 1
+    max: 10
+    help: Number of trunk recycling iterations (3 is default; 5-10 can improve complex interface accuracy).
+  - name: compute_device
+    label: Compute Device
+    type: enum
+    default: "auto"
+    options: ["auto", "gpu", "cpu"]
+    help: "auto uses CUDA GPU if available and falls back to CPU; cpu forces CPU execution (slower); gpu requires CUDA."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        pyyaml: ">=6.0"
+        biopython: ">=1.84"
+        pip: "*"
+      pypi_dependencies:
+        boltz: ">=2.0"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/run_boltz.py"
+      - "--fasta"
+      - "{inputs.sequence}"
+      - "--cif-out"
+      - "{outputs.predicted_cif}"
+      - "--pdb-out"
+      - "{outputs.predicted_pdb}"
+      - "--report-out"
+      - "{outputs.confidence_report}"
+      - "--ligand-smiles={params.ligand_smiles}"
+      - "--predict-affinity={params.predict_affinity}"
+      - "--use-msa-server={params.use_msa_server}"
+      - "--diffusion-samples={params.diffusion_samples}"
+      - "--recycling-steps={params.recycling_steps}"
+      - "--compute-device={params.compute_device}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 4.0
+        recommended: 16.0
+      gpu:
+        mode: optional
+        vram_gb: 8.0
+      env_size_mb: 3200
+      db_size_gb: 2.0
+license: MIT
+upstream_constraints: Downloads Boltz-2 weights (~2 GB) into ~/.boltz on first run; --use_msa_server sends query sequences to api.colabfold.com.

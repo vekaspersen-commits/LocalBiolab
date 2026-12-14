@@ -1,0 +1,99 @@
+schema_version: "1.0"
+id: fastp-qc
+name: fastp FASTQ Read QC & Trimming
+version: "1.4.0"
+category: genomics-ngs
+description:
+  summary: Performs ultra-fast all-in-one quality control, adapter auto-detection, quality trimming, and filtering on FASTQ sequencing reads using fastp.
+  when_to_use: Use at the start of any DNA/RNA sequencing pipeline to remove low-quality bases, short fragments, and sequencing adapters before aligning reads with Minimap2.
+  citation: "Chen et al., Bioinformatics 2018 (fastp)"
+  docs_url: "https://github.com/OpenGene/fastp"
+ports:
+  inputs:
+    - name: reads
+      label: Raw Sequencing Reads (FASTQ)
+      type: reads.fastq
+      cardinality: single
+      required: true
+  outputs:
+    - name: trimmed_reads
+      label: Quality-Filtered Reads (FASTQ)
+      type: reads.fastq
+      cardinality: single
+      required: true
+      filename: trimmed_reads.fastq
+    - name: qc_html
+      label: Interactive QC Report (HTML)
+      type: report.html
+      cardinality: single
+      required: true
+      filename: fastp_report.html
+    - name: qc_json
+      label: QC Summary Metrics (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: fastp_report.json
+parameters:
+  - name: qualified_quality_phred
+    label: Min Base Quality (Phred -q)
+    type: integer
+    default: 20
+    min: 5
+    max: 40
+    help: Minimum Phred quality score for a base to be considered qualified (Q20 = 99% base accuracy).
+  - name: min_length
+    label: Min Read Length (bp -l)
+    type: integer
+    default: 30
+    min: 10
+    max: 1000
+    help: Discard reads shorter than this length after trimming.
+  - name: cut_right
+    label: Sliding-Window Tail Trimming (--cut_right)
+    type: boolean
+    default: true
+    help: Trim low-quality 3' read tails using a sliding window when mean quality drops below the threshold.
+  - name: dedup
+    label: Remove Duplicate Reads (--dedup)
+    type: boolean
+    default: false
+    help: Deduplicate identical reads to reduce PCR amplification bias.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        fastp: ">=0.23"
+    command:
+      - "python"
+      - "{tool_dir}/run_fastp.py"
+      - "--input"
+      - "{inputs.reads}"
+      - "--reads-out"
+      - "{outputs.trimmed_reads}"
+      - "--html-out"
+      - "{outputs.qc_html}"
+      - "--json-out"
+      - "{outputs.qc_json}"
+      - "--phred={params.qualified_quality_phred}"
+      - "--min-len={params.min_length}"
+      - "--cut-right={params.cut_right}"
+      - "--dedup={params.dedup}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 0.5
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 75
+      db_size_gb: 0
+license: MIT

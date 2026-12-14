@@ -1,0 +1,127 @@
+schema_version: "1.0"
+id: mmseqs2-search
+name: MMseqs2 Ultra-Fast Search & Clustering
+version: "20.ae60e"
+category: homology
+description:
+  summary: Performs ultra-fast sequence similarity searching or redundancy clustering on protein or nucleotide FASTA datasets using MMseqs2.
+  when_to_use: Use to cluster large FASTA collections by sequence identity (e.g. 50%-90% representative sets) or rapidly search query sequences against a target FASTA file.
+  citation: "Steinegger & Soding, Nature Biotechnology 2017 (MMseqs2)"
+  docs_url: "https://github.com/soedinglab/MMseqs2"
+ports:
+  inputs:
+    - name: query_sequences
+      label: Query Sequences (FASTA)
+      type: sequence.any.fasta
+      cardinality: multi
+      required: true
+    - name: target_sequences
+      label: Optional Target Sequences for Search Mode (FASTA)
+      type: sequence.any.fasta
+      cardinality: multi
+      required: false
+  outputs:
+    - name: hits_table
+      label: Clusters or Homology Hits (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: mmseqs2_results.tsv
+    - name: rep_sequences
+      label: Representative / Matched Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: mmseqs2_representatives.fasta
+      type_from_param:
+        param: sequence_type
+        map:
+          protein: sequence.protein.fasta
+          dna: sequence.dna.fasta
+    - name: summary_report
+      label: MMseqs2 Run Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: mmseqs2_summary.json
+parameters:
+  - name: mode
+    label: Operation Mode
+    type: enum
+    default: "cluster"
+    options: ["cluster", "search"]
+    help: Choose 'cluster' to group redundant sequences and output representatives, or 'search' to align Query Sequences against Target Sequences.
+  - name: sequence_type
+    label: Output Sequence Type
+    type: enum
+    default: "protein"
+    options: ["protein", "dna"]
+    help: Output FASTA alphabet type so downstream protein or DNA tools connect cleanly.
+  - name: min_seq_id
+    label: Minimum Sequence Identity (0-1)
+    type: number
+    default: 0.5
+    min: 0.0
+    max: 1.0
+    help: Minimum fraction of identical residues required to cluster or report a hit (e.g., 0.5 = 50% identity).
+  - name: coverage
+    label: Minimum Alignment Coverage (0-1)
+    type: number
+    default: 0.8
+    min: 0.0
+    max: 1.0
+    help: Minimum aligned fraction of sequence length required (0.8 = 80% coverage).
+  - name: evalue
+    label: Max E-value (Search Mode)
+    type: number
+    default: 0.001
+    min: 0.0
+    max: 100.0
+    help: Maximum E-value threshold used in Search mode.
+  - name: sensitivity
+    label: Search Sensitivity (-s)
+    type: number
+    default: 5.7
+    min: 1.0
+    max: 7.5
+    help: MMseqs2 k-mer sensitivity in Search mode (higher finds more remote hits at slightly higher runtime; 5.7 is balanced).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        mmseqs2: ">=15"
+    command:
+      - "python"
+      - "{tool_dir}/run_mmseqs2.py"
+      - "--query"
+      - "{inputs.query_sequences}"
+      - "--target={inputs.target_sequences}"
+      - "--table-out"
+      - "{outputs.hits_table}"
+      - "--fasta-out"
+      - "{outputs.rep_sequences}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--mode={params.mode}"
+      - "--min-seq-id={params.min_seq_id}"
+      - "--coverage={params.coverage}"
+      - "--evalue={params.evalue}"
+      - "--sensitivity={params.sensitivity}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 8.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 110
+      db_size_gb: 0
+license: GPL-3.0-or-later

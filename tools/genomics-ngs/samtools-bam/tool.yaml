@@ -1,0 +1,92 @@
+schema_version: "1.0"
+id: samtools-bam
+name: Samtools Filter, Sort & BAM Stats
+version: "1.25"
+category: genomics-ngs
+description:
+  summary: Converts SAM/BAM alignments into filtered, coordinate- or name-sorted, indexed BAM files and computes mapping statistics using Samtools.
+  when_to_use: Use right after Minimap2 Read Alignment to remove low-MAPQ or unmapped reads, sort into a compressed BAM, and prepare alignments for BCFtools variant calling.
+  citation: "Danecek et al., GigaScience 2021 (SAMtools/BCFtools)"
+  docs_url: "https://www.htslib.org/"
+ports:
+  inputs:
+    - name: alignment
+      label: Input Read Alignment (SAM/BAM)
+      type: reads.alignment.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: sorted_bam
+      label: Sorted & Filtered Alignment (BAM)
+      type: reads.bam
+      cardinality: single
+      required: true
+      filename: aligned_sorted.bam
+    - name: stats_table
+      label: Alignment Flagstat Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: samtools_flagstat.tsv
+    - name: summary_report
+      label: BAM Processing Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: samtools_summary.json
+parameters:
+  - name: min_mapq
+    label: Minimum Mapping Quality (MAPQ -q)
+    type: integer
+    default: 0
+    min: 0
+    max: 60
+    help: Discard reads with mapping quality below this Phred-scaled uniqueness threshold (e.g. 20 removes multi-mapped reads).
+  - name: exclude_unmapped
+    label: Exclude Unmapped Reads (-F 4)
+    type: boolean
+    default: true
+    help: Strip unmapped reads from the sorted BAM output.
+  - name: sort_order
+    label: Sort Order
+    type: enum
+    default: "coordinate"
+    options: ["coordinate", "name"]
+    help: Sort by genomic coordinate (required for BCFtools variant calling and BAM indexing) or by read name.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        samtools: ">=1.19"
+    command:
+      - "python"
+      - "{tool_dir}/run_samtools.py"
+      - "--input"
+      - "{inputs.alignment}"
+      - "--bam-out"
+      - "{outputs.sorted_bam}"
+      - "--table-out"
+      - "{outputs.stats_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--min-mapq={params.min_mapq}"
+      - "--exclude-unmapped={params.exclude_unmapped}"
+      - "--sort-order={params.sort_order}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 0.5
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 85
+      db_size_gb: 0
+license: MIT

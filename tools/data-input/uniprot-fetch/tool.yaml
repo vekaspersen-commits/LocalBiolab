@@ -1,0 +1,101 @@
+schema_version: "1.0"
+id: uniprot-fetch
+name: UniProt Protein Fetcher
+version: "1.0.0"
+category: data-input
+description:
+  summary: Downloads protein sequences, functional annotations, and 3D PDB structures (via AlphaFold DB or cross-referenced RCSB PDB) from UniProtKB.
+  when_to_use: Use at the start of a pipeline when you have a UniProt accession (such as P42212 or P00533), a list of accessions, or a search query and want FASTA sequences, metadata, and a matching .pdb structure.
+  citation: "The UniProt Consortium, Nucleic Acids Research 2025 (UniProtKB); Varadi et al., NAR 2024 (AlphaFold DB)"
+  docs_url: "https://www.uniprot.org/help/api"
+ports:
+  inputs: []
+  outputs:
+    - name: sequence
+      label: Primary Protein Sequence (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: uniprot_primary.fasta
+    - name: sequences
+      label: Fetched Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: uniprot_entries.fasta
+    - name: structure
+      label: 3D Protein Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: false
+      filename: uniprot_structure.pdb
+    - name: metadata_table
+      label: UniProt Protein Annotations (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: uniprot_metadata.tsv
+    - name: entry_json
+      label: Fetch Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: uniprot_summary.json
+parameters:
+  - name: fetch_mode
+    label: Fetch Mode
+    type: enum
+    default: "accession"
+    options: ["accession", "search"]
+    help: Choose 'accession' to download specific UniProt IDs (e.g. P42212 or P42212, P04637), or 'search' to run a UniProtKB query.
+  - name: accession_or_query
+    label: UniProt Accession(s) or Query
+    type: string
+    default: "P42212"
+    required: true
+    help: UniProt accession(s) separated by commas/spaces (e.g. P42212, Q92731) or a UniProt search query (e.g. gene:TP53 AND organism_id:9606).
+  - name: structure_source
+    label: 3D PDB Structure Source
+    type: enum
+    default: "auto_alphafold_first"
+    options: ["auto_alphafold_first", "auto_pdb_first", "alphafold_only", "pdb_only", "none"]
+    help: Fetches a .pdb file for the primary entry. AlphaFold DB uses exact full-length UniProt numbering (ideal for ThermoMPNN/DCA); RCSB PDB picks the best-resolution experimental structure if one exists.
+  - name: reviewed_only
+    label: Swiss-Prot Reviewed Only (Search Mode)
+    type: boolean
+    default: true
+    help: When searching, restrict results to manually curated Swiss-Prot entries (reviewed:true) for higher annotation quality.
+  - name: max_results
+    label: Max Search Results
+    type: integer
+    default: 25
+    min: 1
+    max: 500
+    help: Maximum number of UniProtKB entries to download in 'search' mode (1-500).
+  - name: include_isoforms
+    label: Include Isoforms (Accession Mode)
+    type: boolean
+    default: false
+    help: When fetching by accession, also download alternative splice isoforms alongside the canonical sequence.
+backends:
+  online:
+    provider: UniProtKB REST API + AlphaFold DB / RCSB PDB
+    adapter: adapter.py
+    network_required: true
+    limits: Public REST API; single-page search capped at 500 entries per call.
+    privacy_note: Sends only entered accession IDs or search queries to rest.uniprot.org, alphafold.ebi.ac.uk, and files.rcsb.org.
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+license: CC-BY-4.0
+upstream_constraints: Requires internet access to rest.uniprot.org.

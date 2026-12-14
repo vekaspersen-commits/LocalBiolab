@@ -1,0 +1,304 @@
+"""Ramachandran dihedral calculator, clash checker, and Ramachandran PNG plotter."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+
+def _tokenize_cif(line: str) -> list[str]:
+    toks: list[str] = []
+    i, n = 0, len(line)
+    while i < n:
+        while i < n and line[i].isspace():
+            i += 1
+        if i >= n or line[i] == "#":
+            break
+        if line[i] in ("'", '"'):
+            q = line[i]
+            i += 1
+            s = i
+            while i < n and not (line[i] == q and (i + 1 == n or line[i + 1].isspace())):
+                i += 1
+            toks.append(line[s:i])
+            if i < n and line[i] == q:
+                i += 1
+        else:
+            s = i
+            while i < n and not line[i].isspace():
+                i += 1
+            toks.append(line[s:i])
+    return toks
+
+
+def extract_backbone_residues(path: Path, chain_filter: str = "") -> list[dict[str, Any]]:
+    """Extract ordered residues containing N, CA, C coordinates per chain."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    is_cif = path.suffix.lower() in {".cif", ".mmcif"} or any(
+        ln.strip().startswith(("data_", "_atom_site.")) for ln in lines[:30]
+    )
+    want_chain = chain_filter.strip()
+    by_key: dict[tuple[str, int], dict[str, Any]] = {}
+    order: list[tuple[str, int]] = []
+
+    def _add(chain: str, resseq: int, resname: str, atom: str, xyz: np.ndarray, bfac: float) -> None:
+        if want_chain and chain != want_chain:
+            return
+        if atom not in ("N", "CA", "C"):
+            return
+        key = (chain, resseq)
+        if key not in by_key:
+            by_key[key] = {"chain": chain, "resseq": resseq, "resname": resname, "atoms": {}, "bfac": bfac}
+            order.append(key)
+        if atom not in by_key[key]["atoms"]:
+            by_key[key]["atoms"][atom] = xyz
+        if atom == "CA":
+            by_key[key]["bfac"] = bfac
+
+    if not is_cif:
+        for raw in lines:
+            if raw.startswith("ENDMDL") and order:
+                break
+            if raw.startswith("ATOM  ") and len(raw) >= 54:
+                atom = raw[12:16].strip()
+                if atom not in ("N", "CA", "C"):
+                    continue
+                chain = raw[21:22].strip() or "A"
+                resname = raw[17:20].strip()
+                try:
+                    resseq = int(raw[22:26].strip())
+                    xyz = np.array([float(raw[30:38]), float(raw[38:46]), float(raw[46:54])], dtype=np.float64)
+                    bfac = float(raw[60:66]) if len(raw) >= 66 and raw[60:66].strip() else 0.0
+                except ValueError:
+                    continue
+                _add(chain, resseq, resname, atom, xyz, bfac)
+    else:
+        i, n = 0, len(lines)
+        while i < n:
+            if lines[i].strip() != "loop_":
+                i += 1
+                continue
+            i += 1
+            cols: list[str] = []
+            while i < n:
+                st = lines[i].strip()
+                if not st or st.startswith("#"):
+                    i += 1
+                    continue
+                if st.startswith("_"):
+                    cols.append(st)
+                    i += 1
+                else:
+                    break
+            if not any(c.startswith("_atom_site.") for c in cols):
+                continue
+            col_idx = {c: idx for idx, c in enumerate(cols)}
+
+            def get(toks: list[str], key: str, default: str = "") -> str:
+                idx = col_idx.get(key)
+                return toks[idx] if idx is not None and idx < len(toks) else default
+
+            pending: list[str] = []
+            while i < n:
+                st = lines[i].strip()
+                if not st or st.startswith("#"):
+                    i += 1
+                    continue
+                if not pending and (st == "loop_" or st.startswith(("_", "data_", "save_"))):
+                    break
+                pending.extend(_tokenize_cif(lines[i]))
+                i += 1
+                if len(pending) < len(cols):
+                    continue
+                toks = pending[: len(cols)]
+                pending = pending[len(cols) :]
+                if get(toks, "_atom_site.group_PDB", "ATOM") != "ATOM":
+                    continue
+                model = get(toks, "_atom_site.pdbx_PDB_model_num", "1")
+                if model not in ("", ".", "?", "1"):
+                    if order:
+                        break
+                    continue
+                atom = get(toks, "_atom_site.label_atom_id") or get(toks, "_atom_site.auth_atom_id")
+                if atom not in ("N", "CA", "C"):
+                    continue
+                chain = get(toks, "_atom_site.auth_asym_id") or get(toks, "_atom_site.label_asym_id") or "A"
+                resname = get(toks, "_atom_site.label_comp_id") or get(toks, "_atom_site.auth_comp_id") or "UNK"
+                try:
+                    resseq = int(float(get(toks, "_atom_site.auth_seq_id") or get(toks, "_atom_site.label_seq_id") or "0"))
+                    xyz = np.array(
+                        [float(get(toks, "_atom_site.Cartn_x")), float(get(toks, "_atom_site.Cartn_y")), float(get(toks, "_atom_site.Cartn_z"))],
+                        dtype=np.float64,
+                    )
+                    raw_b = get(toks, "_atom_site.B_iso_or_equiv", "0")
+                    bfac = float(raw_b) if raw_b not in ("", ".", "?") else 0.0
+                except ValueError:
+                    continue
+                _add(chain, resseq, resname, atom, xyz, bfac)
+            if order:
+                break
+
+    return [by_key[k] for k in order if {"N", "CA", "C"}.issubset(by_key[k]["atoms"].keys())]
+
+
+def dihedral_deg(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) -> float:
+    """Compute signed IUPAC dihedral angle (-180..180 deg) between 4 3D points."""
+    b0 = -1.0 * (p1 - p0)
+    b1 = p2 - p1
+    b2 = p3 - p2
+    b1_norm = b1 / max(1e-12, float(np.linalg.norm(b1)))
+    v = b0 - np.dot(b0, b1_norm) * b1_norm
+    w = b2 - np.dot(b2, b1_norm) * b1_norm
+    x = float(np.dot(v, w))
+    y = float(np.dot(np.cross(b1_norm, v), w))
+    return round(math.degrees(math.atan2(y, x)), 2)
+
+
+def classify_ramachandran(phi: float | None, psi: float | None, resname: str) -> str:
+    if phi is None or psi is None:
+        return "terminal"
+    if resname == "GLY":
+        if (-180 <= phi <= -25 and (-90 <= psi <= 180 or -180 <= psi <= -130)) or (35 <= phi <= 180 and -180 <= psi <= 180):
+            return "favored"
+        return "allowed" if abs(phi) >= 20 else "outlier"
+    if resname == "PRO":
+        if -95 <= phi <= -35 and ((-65 <= psi <= 20) or (95 <= psi <= 180)):
+            return "favored"
+        if -120 <= phi <= -20 and (-85 <= psi <= 180 or psi <= -150):
+            return "allowed"
+        return "outlier"
+    # General residues: right/left alpha, beta-sheet, PPII
+    in_alpha = -135 <= phi <= -35 and -65 <= psi <= 30
+    in_beta = -170 <= phi <= -45 and (80 <= psi <= 180 or -180 <= psi <= -145)
+    in_lalpha = 35 <= phi <= 95 and -10 <= psi <= 85
+    if in_alpha or in_beta or in_lalpha:
+        return "favored"
+    if (-180 <= phi <= -25 and (-90 <= psi <= 180 or psi <= -125)) or (25 <= phi <= 125 and -40 <= psi <= 110):
+        return "allowed"
+    return "outlier"
+
+
+def evaluate_structure(residues: list[dict[str, Any]], clash_cutoff: float = 2.2) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for idx, cur in enumerate(residues):
+        prev_r = residues[idx - 1] if idx > 0 and residues[idx - 1]["chain"] == cur["chain"] and abs(cur["resseq"] - residues[idx - 1]["resseq"]) <= 2 else None
+        next_r = residues[idx + 1] if idx + 1 < len(residues) and residues[idx + 1]["chain"] == cur["chain"] and abs(residues[idx + 1]["resseq"] - cur["resseq"]) <= 2 else None
+        phi = dihedral_deg(prev_r["atoms"]["C"], cur["atoms"]["N"], cur["atoms"]["CA"], cur["atoms"]["C"]) if prev_r else None
+        psi = dihedral_deg(cur["atoms"]["N"], cur["atoms"]["CA"], cur["atoms"]["C"], next_r["atoms"]["N"]) if next_r else None
+        omega = dihedral_deg(prev_r["atoms"]["CA"], prev_r["atoms"]["C"], cur["atoms"]["N"], cur["atoms"]["CA"]) if prev_r else None
+        region = classify_ramachandran(phi, psi, cur["resname"])
+        rows.append(
+            {
+                "chain": cur["chain"],
+                "residue": cur["resseq"],
+                "resname": cur["resname"],
+                "phi_deg": "" if phi is None else phi,
+                "psi_deg": "" if psi is None else psi,
+                "omega_deg": "" if omega is None else omega,
+                "region": region,
+                "bfactor_or_plddt": round(cur["bfac"], 2),
+            }
+        )
+
+    evaluated = [r for r in rows if r["region"] != "terminal"]
+    n_eval = max(1, len(evaluated))
+    favored = sum(1 for r in evaluated if r["region"] == "favored")
+    allowed = sum(1 for r in evaluated if r["region"] == "allowed")
+    outliers = sum(1 for r in evaluated if r["region"] == "outlier")
+
+    ca_coords = np.array([r["atoms"]["CA"] for r in residues], dtype=np.float64)
+    clashes = 0
+    if len(ca_coords) >= 4:
+        diff = ca_coords[:, None, :] - ca_coords[None, :, :]
+        dists = np.linalg.norm(diff, axis=-1)
+        for i in range(len(residues)):
+            for j in range(i + 2, len(residues)):
+                if dists[i, j] < clash_cutoff:
+                    clashes += 1
+
+    mean_b = sum(r["bfac"] for r in residues) / max(1, len(residues))
+    summary = {
+        "total_residues": len(residues),
+        "evaluated_dihedrals": len(evaluated),
+        "favored_count": favored,
+        "favored_pct": round(100.0 * favored / n_eval, 2),
+        "allowed_pct": round(100.0 * allowed / n_eval, 2),
+        "outlier_count": outliers,
+        "outlier_pct": round(100.0 * outliers / n_eval, 2),
+        "ca_clashes": clashes,
+        "mean_bfactor_or_plddt": round(mean_b, 2),
+    }
+    return rows, summary
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Compute Ramachandran angles and geometry QC.")
+    parser.add_argument("--in", dest="in_path", type=Path, required=True)
+    parser.add_argument("--table-out", type=Path, required=True)
+    parser.add_argument("--plot-out", type=Path, required=True)
+    parser.add_argument("--summary-out", type=Path, required=True)
+    parser.add_argument("--chain", default="")
+    parser.add_argument("--clash-cutoff", type=float, default=2.2)
+    args = parser.parse_args()
+
+    residues = extract_backbone_residues(args.in_path, args.chain)
+    if not residues:
+        raise RuntimeError(f"No protein backbone residues (N, CA, C) found in '{args.in_path}'.")
+
+    rows, summary = evaluate_structure(residues, clash_cutoff=args.clash_cutoff)
+    for p in (args.table_out, args.plot_out, args.summary_out):
+        p.parent.mkdir(parents=True, exist_ok=True)
+
+    with args.table_out.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=["chain", "residue", "resname", "phi_deg", "psi_deg", "omega_deg", "region", "bfactor_or_plddt"],
+            delimiter="\t",
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt  # noqa: E402
+
+    fig, ax = plt.subplots(figsize=(6.4, 6.2), dpi=220)
+    palette = {"favored": ("#10B981", 16), "allowed": ("#3B82F6", 18), "outlier": ("#EF4444", 26)}
+    for reg, (col, sz) in palette.items():
+        pts = [(float(r["phi_deg"]), float(r["psi_deg"])) for r in rows if r["region"] == reg]
+        if pts:
+            ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=sz, c=col, alpha=0.82, label=f"{reg.title()} ({len(pts)})")
+
+    ax.axhline(0, color="#94A3B8", linewidth=0.8, linestyle="--")
+    ax.axvline(0, color="#94A3B8", linewidth=0.8, linestyle="--")
+    ax.set_xlim(-180, 180)
+    ax.set_ylim(-180, 180)
+    ax.set_xticks([-180, -120, -60, 0, 60, 120, 180])
+    ax.set_yticks([-180, -120, -60, 0, 60, 120, 180])
+    ax.set_xlabel("Phi (deg)", fontsize=10)
+    ax.set_ylabel("Psi (deg)", fontsize=10)
+    ax.set_title(
+        f"Ramachandran QC ({summary['favored_pct']:.1f}% favored | {summary['outlier_count']} outliers | {summary['ca_clashes']} clashes)",
+        fontsize=10.5,
+        fontweight="bold",
+    )
+    ax.grid(True, linestyle=":", alpha=0.35)
+    ax.legend(loc="upper right", fontsize=8.5)
+    fig.tight_layout()
+    fig.savefig(args.plot_out, dpi=220, bbox_inches="tight")
+    plt.close(fig)
+
+    args.summary_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"ramachandran-qc analyzed {summary['total_residues']} residues ({summary['favored_pct']}% favored).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

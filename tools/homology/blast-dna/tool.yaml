@@ -1,0 +1,151 @@
+schema_version: "1.0"
+id: blast-dna
+name: BLASTn / BLASTx DNA Identification
+version: "2.17.0"
+category: homology
+description:
+  summary: Searches DNA sequences against NCBI nucleotide (BLASTn) or protein (BLASTx, 6-frame translation) databases or a local target FASTA to identify unknown genes, plasmids, or species.
+  when_to_use: Use when you have an unknown DNA sequence (e.g., from Sanger sequencing, PCR, or an environmental sample) and want to find what gene or organism it matches, then wire hits into MAFFT or IQ-TREE.
+  citation: "Altschul et al., J. Mol. Biol. 1990; Camacho et al., BMC Bioinformatics 2009 (BLAST+)"
+  docs_url: "https://blast.ncbi.nlm.nih.gov/Blast.cgi"
+ports:
+  inputs:
+    - name: query_dna
+      label: Query DNA Sequence(s) (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+    - name: target_fasta
+      label: Optional Local Target Sequences (FASTA, Local mode)
+      type: sequence.any.fasta
+      cardinality: multi
+      required: false
+  outputs:
+    - name: hits_table
+      label: BLAST Homology Hits (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: blast_hits.tsv
+    - name: hits_fasta
+      label: Matched Target Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+      filename: blast_hits.fasta
+      type_from_param:
+        param: program
+        map:
+          blastn: sequence.dna.fasta
+          blastx: sequence.protein.fasta
+    - name: summary_report
+      label: BLAST Search Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: blast_summary.json
+parameters:
+  - name: program
+    label: BLAST Program
+    type: enum
+    default: "blastn"
+    options: ["blastn", "blastx"]
+    help: "'blastn' compares DNA vs DNA databases (species/gene ID); 'blastx' translates DNA in 6 frames against protein databases (distant coding homology)."
+  - name: database
+    label: Online NCBI Database
+    type: enum
+    default: "core_nt"
+    options: ["core_nt", "nt", "refseq_rna", "swissprot", "pdb"]
+    help: Target NCBI database in Online mode (use core_nt/nt/refseq_rna for blastn, and swissprot/pdb for blastx).
+  - name: evalue
+    label: Max E-value Cutoff
+    type: number
+    default: 0.001
+    min: 0.0
+    max: 100.0
+    help: Maximum expect value to report a hit (smaller values such as 1e-5 mean stricter matches).
+  - name: max_hits
+    label: Max Hits per Query
+    type: integer
+    default: 50
+    min: 1
+    max: 500
+    help: Maximum number of top BLAST hits returned.
+  - name: local_db_path
+    label: Local BLAST DB Prefix (Local mode without Target FASTA)
+    type: string
+    default: ""
+    help: Optional path prefix to a prebuilt local BLAST database when running Local mode without wiring a Target FASTA.
+  - name: poll_interval_s
+    label: Online Poll Interval (seconds)
+    type: integer
+    default: 8
+    min: 2
+    max: 60
+    help: Seconds between status polls while NCBI QBlast runs the search.
+  - name: timeout_s
+    label: Online Timeout (seconds)
+    type: integer
+    default: 600
+    min: 30
+    max: 3600
+    help: Maximum seconds to wait for NCBI QBlast to complete.
+backends:
+  online:
+    provider: NCBI QBlast Web API
+    adapter: adapter.py
+    network_required: true
+    limits: Subject to NCBI QBlast public queue and rate limits (max ~100 queries per job).
+    privacy_note: Uploads query DNA sequence(s) to NCBI BLAST servers (blast.ncbi.nlm.nih.gov).
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        blast: ">=2.14"
+    command:
+      - "python"
+      - "{tool_dir}/run_local.py"
+      - "--query"
+      - "{inputs.query_dna}"
+      - "--target={inputs.target_fasta}"
+      - "--local-db={params.local_db_path}"
+      - "--program={params.program}"
+      - "--evalue={params.evalue}"
+      - "--max-hits={params.max_hits}"
+      - "--threads={resources.cpu_cores}"
+      - "--table-out"
+      - "{outputs.hits_table}"
+      - "--fasta-out"
+      - "{outputs.hits_fasta}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 8.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 220
+      db_size_gb: 100
+license: Public-Domain
+upstream_constraints: Online mode uses NCBI QBlast; Local mode builds a temporary BLAST DB from Target FASTA or searches a user-supplied local BLAST database.

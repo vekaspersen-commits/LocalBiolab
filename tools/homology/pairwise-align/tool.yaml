@@ -1,0 +1,107 @@
+schema_version: "1.0"
+id: pairwise-align
+name: Pairwise Sequence Aligner & Dotplot
+version: "1.0.0"
+category: homology
+description:
+  summary: Performs exact Needleman-Wunsch (global) or Smith-Waterman (local) pairwise alignment using BLOSUM62 (proteins) or match/mismatch scoring (DNA), reporting percent identity, similarity, and a k-mer dotplot PNG.
+  when_to_use: Use to directly compare two sequences side-by-side (e.g. wild-type vs designed protein variant, or gene vs reference) and visually inspect inversions, insertions, or conserved blocks on a dotplot.
+  citation: "Needleman & Wunsch, JMB 1970; Smith & Waterman, JMB 1981; Henikoff & Henikoff, PNAS 1992 (BLOSUM62)"
+  docs_url: "https://en.wikipedia.org/wiki/Sequence_alignment"
+ports:
+  inputs:
+    - name: seq_a
+      label: Primary Sequence A (or 2-Seq FASTA)
+      type: sequence.any.fasta
+      cardinality: single
+      required: true
+    - name: seq_b
+      label: Comparison Sequence B (Optional FASTA)
+      type: sequence.any.fasta
+      cardinality: single
+      required: false
+  outputs:
+    - name: alignment
+      label: Pairwise Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+      filename: pairwise_alignment.fasta
+    - name: metrics_table
+      label: Alignment Identity & Score Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: pairwise_metrics.tsv
+    - name: dotplot
+      label: Sequence Dotplot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: pairwise_dotplot.png
+parameters:
+  - name: algorithm
+    label: Alignment Algorithm
+    type: enum
+    default: "global_nw"
+    options: ["global_nw", "local_sw"]
+    help: Global (Needleman-Wunsch) aligns sequences end-to-end; Local (Smith-Waterman) finds the highest-scoring shared domain or region.
+  - name: gap_open
+    label: Gap Open Penalty
+    type: number
+    default: -10.0
+    min: -30.0
+    max: -1.0
+    help: Score penalty for starting a gap (typically -10 for BLOSUM62).
+  - name: gap_extend
+    label: Gap Extend Penalty
+    type: number
+    default: -1.0
+    min: -10.0
+    max: -0.1
+    help: Score penalty per additional gap residue (typically -1).
+  - name: dotplot_window
+    label: Dotplot Word Size (k-mer)
+    type: integer
+    default: 7
+    min: 1
+    max: 25
+    help: Sliding word length plotted when matching segments on the dotplot (higher values reduce noise).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/align_pair.py"
+      - "--seq-a"
+      - "{inputs.seq_a}"
+      - "--seq-b={inputs.seq_b}"
+      - "--aln-out"
+      - "{outputs.alignment}"
+      - "--table-out"
+      - "{outputs.metrics_table}"
+      - "--plot-out"
+      - "{outputs.dotplot}"
+      - "--algorithm={params.algorithm}"
+      - "--gap-open={params.gap_open}"
+      - "--gap-extend={params.gap_extend}"
+      - "--word-size={params.dotplot_window}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: MIT

@@ -1,0 +1,105 @@
+schema_version: "1.0"
+id: msa-consensus-logo
+name: MSA Consensus & Conservation Logo
+version: "1.0.0"
+category: alignment
+description:
+  summary: Extracts a consensus FASTA sequence from any multiple sequence alignment (FASTA/Stockholm/Clustal), computes per-column residue frequencies and Shannon bits, and renders a conservation logo bar plot.
+  when_to_use: Use after aligning homologs (MAFFT/MUSCLE/trimAl) to generate a representative consensus sequence and inspect conserved active-site or domain blocks across an alignment window.
+  citation: "Schneider & Stephens, NAR 1990 (Sequence Logos); Crooks et al., Genome Res. 2004"
+  docs_url: "https://en.wikipedia.org/wiki/Sequence_logo"
+ports:
+  inputs:
+    - name: alignment
+      label: Input Multiple Sequence Alignment
+      type: alignment.any
+      cardinality: multi
+      required: true
+  outputs:
+    - name: consensus_fasta
+      label: Consensus Sequence (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: consensus_sequence.fasta
+      type_from_param:
+        param: sequence_type
+        map:
+          protein: sequence.protein.fasta
+          dna: sequence.dna.fasta
+    - name: column_frequencies
+      label: Per-Column Conservation & Frequencies (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: msa_consensus_columns.tsv
+    - name: logo_plot
+      label: Sequence Conservation Logo Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: msa_conservation_logo.png
+parameters:
+  - name: sequence_type
+    label: Output Consensus Sequence Type
+    type: enum
+    default: "protein"
+    options: ["protein", "dna"]
+    help: Output FASTA alphabet type for the consensus sequence so downstream protein or DNA tools connect cleanly.
+  - name: consensus_threshold
+    label: Consensus Frequency Threshold
+    type: number
+    default: 0.5
+    min: 0.1
+    max: 1.0
+    help: Minimum fraction (0.1-1.0) of non-gap sequences required to call a definite residue; ties or lower frequencies emit 'X' (protein) or 'N' (DNA).
+  - name: window_start
+    label: Plot Window Start Column (1-based)
+    type: integer
+    default: 1
+    min: 1
+    max: 100000
+    help: Starting alignment column to zoom into on the sequence logo plot.
+  - name: window_length
+    label: Plot Window Width (Columns)
+    type: integer
+    default: 60
+    min: 10
+    max: 200
+    help: Number of alignment columns rendered in the detailed conservation logo window.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/logo.py"
+      - "--in"
+      - "{inputs.alignment}"
+      - "--fasta-out"
+      - "{outputs.consensus_fasta}"
+      - "--table-out"
+      - "{outputs.column_frequencies}"
+      - "--plot-out"
+      - "{outputs.logo_plot}"
+      - "--threshold={params.consensus_threshold}"
+      - "--window-start={params.window_start}"
+      - "--window-len={params.window_length}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: MIT

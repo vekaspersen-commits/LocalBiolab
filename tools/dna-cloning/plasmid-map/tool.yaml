@@ -1,0 +1,104 @@
+schema_version: "1.0"
+id: plasmid-map
+name: Circular Plasmid Map & Feature Annotator
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Annotates open reading frames, promoters, tags, and restriction enzyme cut sites on a plasmid (FASTA or GenBank) and draws a publication-ready circular plasmid map PNG.
+  when_to_use: Use after Plasmid Assembly (or on any GenBank/FASTA plasmid) to visualize cloned inserts, ORFs, and unique restriction sites before running wet-lab restriction digests.
+  citation: "LocalBiolab Plasmid Visualization Utility"
+  docs_url: "https://matplotlib.org/"
+ports:
+  inputs:
+    - name: plasmid_sequence
+      label: Plasmid Sequence (GenBank or DNA FASTA)
+      type: sequence.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: plasmid_map_png
+      label: Circular Plasmid Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: plasmid_map.png
+    - name: features_table
+      label: Annotated Features & Cut Sites (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: plasmid_features.tsv
+    - name: annotated_genbank
+      label: Annotated Plasmid Record (GenBank)
+      type: sequence.genbank
+      cardinality: single
+      required: true
+      filename: annotated_plasmid.gbk
+    - name: summary_report
+      label: Plasmid Annotation Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: plasmid_map_summary.json
+parameters:
+  - name: plasmid_title
+    label: Plasmid Title (Blank = Auto)
+    type: string
+    default: ""
+    help: Custom title printed in the center of the circular map (leave blank to use the sequence/LOCUS name).
+  - name: min_orf_aa
+    label: Minimum ORF Length (aa)
+    type: integer
+    default: 80
+    min: 30
+    max: 1000
+    help: Automatically detect unannotated open reading frames at least this many amino acids long.
+  - name: enzymes
+    label: Restriction Enzymes to Mark
+    type: string
+    default: "EcoRI, BamHI, HindIII, XbaI, SpeI, PstI, NcoI, XhoI"
+    help: Comma-separated restriction enzymes whose cut sites are plotted around the outer ring.
+  - name: show_cut_sites
+    label: Show Restriction Cut Sites
+    type: boolean
+    default: true
+    help: Toggle restriction enzyme tick labels around the circular backbone.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/draw_map.py"
+      - "--input"
+      - "{inputs.plasmid_sequence}"
+      - "--png-out"
+      - "{outputs.plasmid_map_png}"
+      - "--table-out"
+      - "{outputs.features_table}"
+      - "--gbk-out"
+      - "{outputs.annotated_genbank}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--title={params.plasmid_title}"
+      - "--min-orf={params.min_orf_aa}"
+      - "--enzymes={params.enzymes}"
+      - "--show-cuts={params.show_cut_sites}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 170
+      db_size_gb: 0
+license: MIT

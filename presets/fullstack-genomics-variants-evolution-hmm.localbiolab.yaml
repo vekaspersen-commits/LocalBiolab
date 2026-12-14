@@ -1,0 +1,284 @@
+schema_version: "1.0"
+metadata:
+  name: "Flagship 5: Full-Stack Genomics, Variants, Sequence QC & Phylogeny"
+  description: "Comprehensive sequence & genome informatics pipeline combining three coordinated workflows: (1) NGS Variant Calling (fastp -> Minimap2 -> Samtools BAM -> BCFtools -> Variant Effect Annotation), (2) Protein Family QC, CD-HIT Clustering, MUSCLE/MAFFT Alignment, HMMER Profile & IQ-TREE 2 Phylogeny + Shannon/Consensus Conservation, and (3) DNA Homology BLAST & Needleman-Wunsch Pairwise Dotplot comparison."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: import_ref
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_ref.fasta"
+      auto_detect_type: true
+      file_type: "dna_fasta"
+  - id: import_reads
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_reads.fastq"
+      auto_detect_type: true
+      file_type: "reads_fastq"
+  - id: qc_reads
+    tool_id: fastp-qc
+    mode: local
+    cpu_cores: 4
+    parameters:
+      qualified_quality_phred: 20
+      min_length: 30
+      cut_right: true
+      dedup: false
+  - id: map_reads
+    tool_id: minimap2-align
+    mode: local
+    cpu_cores: 4
+    parameters:
+      preset: "sr"
+      secondary: "yes"
+  - id: sort_bam
+    tool_id: samtools-bam
+    mode: local
+    cpu_cores: 4
+    parameters:
+      min_mapq: 0
+      exclude_unmapped: true
+      sort_order: "coordinate"
+  - id: call_variants
+    tool_id: bcftools-call
+    mode: local
+    cpu_cores: 4
+    parameters:
+      ploidy: "2"
+      min_qual: 10.0
+      min_depth: 5
+      call_method: "multiallelic"
+  - id: annotate_variants
+    tool_id: variant-effect-annotate
+    mode: local
+    parameters:
+      cds_start: 0
+      cds_end: 0
+      genetic_code: "standard"
+  - id: fetch_uniprot_family
+    tool_id: uniprot-fetch
+    mode: online
+    parameters:
+      fetch_mode: "query"
+      accession_or_query: "alcohol dehydrogenase"
+      reviewed_only: true
+      max_results: 25
+      include_isoforms: false
+  - id: reformat_family
+    tool_id: seq-reformat
+    mode: local
+    parameters:
+      input_format: "fasta"
+      output_format: "protein_fasta"
+  - id: filter_family_len
+    tool_id: seq-length-filter
+    mode: local
+    pause_after: true
+    parameters:
+      min_length_pct: 80.0
+      max_length_pct: 120.0
+      target_length: 0
+      strip_gaps: true
+      keep_reference: true
+  - id: family_seq_stats
+    tool_id: seq-stats
+    mode: local
+    parameters:
+      bin_width: 40
+      strip_gaps: true
+  - id: cluster_cdhit
+    tool_id: cd-hit
+    mode: local
+    parameters:
+      identity_threshold: 0.9
+      min_coverage_short: 0.8
+  - id: align_muscle
+    tool_id: muscle-align
+    mode: local
+    parameters:
+      algorithm: "auto"
+  - id: build_hmmer
+    tool_id: hmmer-profile
+    mode: local
+    parameters:
+      profile_name: "adh_family_hmm"
+      evalue_cutoff: 0.001
+  - id: trim_family_msa
+    tool_id: trimal-trim
+    mode: local
+    parameters:
+      mode: "-automated1"
+  - id: build_iqtree
+    tool_id: iqtree-phylo
+    mode: local
+    cpu_cores: 4
+    parameters:
+      model: "MFP"
+      bootstrap: 1000
+      alrt: 1000
+  - id: entropy_conservation
+    tool_id: shannon-entropy
+    mode: local
+    parameters:
+      reweight_threshold: 0.8
+      conserved_cutoff: 0.72
+      max_gap_warning: 0.5
+  - id: consensus_logo
+    tool_id: msa-consensus-logo
+    mode: local
+    parameters:
+      sequence_type: "protein"
+      consensus_threshold: 0.5
+      window_start: 1
+      window_length: 60
+  - id: scan_motifs
+    tool_id: motif-scan
+    mode: local
+    parameters:
+      use_builtin_library: true
+      custom_pattern: ""
+      custom_name: "Custom_Motif"
+  - id: fetch_human_tp53
+    tool_id: ncbi-entrez-fetch
+    mode: online
+    parameters:
+      accession: "NM_000546"
+      database: "nuccore"
+  - id: fetch_mouse_trp53
+    tool_id: ncbi-entrez-fetch
+    mode: online
+    parameters:
+      accession: "NM_011640"
+      database: "nuccore"
+  - id: blast_dna_search
+    tool_id: blast-dna
+    mode: online
+    parameters:
+      program: "blastn"
+      database: "core_nt"
+      max_hits: 20
+  - id: pairwise_dna_dotplot
+    tool_id: pairwise-align
+    mode: local
+    parameters:
+      algorithm: "global_nw"
+edges:
+  - from_node: import_reads
+    from_port: imported_file
+    to_node: qc_reads
+    to_port: reads
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: map_reads
+    to_port: reference
+  - from_node: qc_reads
+    from_port: trimmed_reads
+    to_node: map_reads
+    to_port: reads
+  - from_node: map_reads
+    from_port: alignment_sam
+    to_node: sort_bam
+    to_port: alignment
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: call_variants
+    to_port: reference
+  - from_node: sort_bam
+    from_port: sorted_bam
+    to_node: call_variants
+    to_port: alignment_bam
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: annotate_variants
+    to_port: reference_dna
+  - from_node: call_variants
+    from_port: variants_vcf
+    to_node: annotate_variants
+    to_port: variants_vcf
+  - from_node: fetch_uniprot_family
+    from_port: sequences
+    to_node: reformat_family
+    to_port: input_file
+  - from_node: reformat_family
+    from_port: output_file
+    to_node: filter_family_len
+    to_port: sequences
+  - from_node: filter_family_len
+    from_port: filtered_fasta
+    to_node: family_seq_stats
+    to_port: sequences
+  - from_node: filter_family_len
+    from_port: filtered_fasta
+    to_node: cluster_cdhit
+    to_port: sequences
+  - from_node: cluster_cdhit
+    from_port: clustered_fasta
+    to_node: align_muscle
+    to_port: sequences
+  - from_node: align_muscle
+    from_port: alignment
+    to_node: build_hmmer
+    to_port: alignment
+  - from_node: reformat_family
+    from_port: output_file
+    to_node: build_hmmer
+    to_port: target_sequences
+  - from_node: align_muscle
+    from_port: alignment
+    to_node: trim_family_msa
+    to_port: alignment
+  - from_node: trim_family_msa
+    from_port: trimmed_alignment
+    to_node: build_iqtree
+    to_port: alignment
+  - from_node: trim_family_msa
+    from_port: trimmed_alignment
+    to_node: entropy_conservation
+    to_port: alignment
+  - from_node: trim_family_msa
+    from_port: trimmed_alignment
+    to_node: consensus_logo
+    to_port: alignment
+  - from_node: fetch_uniprot_family
+    from_port: sequence
+    to_node: scan_motifs
+    to_port: sequences
+  - from_node: fetch_human_tp53
+    from_port: sequence
+    to_node: blast_dna_search
+    to_port: query_dna
+  - from_node: fetch_human_tp53
+    from_port: sequence
+    to_node: pairwise_dna_dotplot
+    to_port: seq_a
+  - from_node: fetch_mouse_trp53
+    from_port: sequence
+    to_node: pairwise_dna_dotplot
+    to_port: seq_b
+layout:
+  import_reads: { x: 80, y: 80 }
+  import_ref: { x: 80, y: 240 }
+  qc_reads: { x: 370, y: 80 }
+  map_reads: { x: 660, y: 150 }
+  sort_bam: { x: 950, y: 150 }
+  call_variants: { x: 1240, y: 180 }
+  annotate_variants: { x: 1530, y: 180 }
+  fetch_uniprot_family: { x: 80, y: 450 }
+  reformat_family: { x: 370, y: 450 }
+  filter_family_len: { x: 660, y: 450 }
+  family_seq_stats: { x: 950, y: 360 }
+  cluster_cdhit: { x: 950, y: 510 }
+  align_muscle: { x: 1240, y: 510 }
+  build_hmmer: { x: 1530, y: 390 }
+  trim_family_msa: { x: 1530, y: 550 }
+  build_iqtree: { x: 1820, y: 410 }
+  entropy_conservation: { x: 1820, y: 550 }
+  consensus_logo: { x: 1820, y: 690 }
+  scan_motifs: { x: 370, y: 610 }
+  fetch_human_tp53: { x: 80, y: 760 }
+  fetch_mouse_trp53: { x: 80, y: 920 }
+  blast_dna_search: { x: 370, y: 760 }
+  pairwise_dna_dotplot: { x: 370, y: 900 }

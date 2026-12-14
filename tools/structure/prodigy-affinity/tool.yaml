@@ -1,0 +1,102 @@
+schema_version: "1.0"
+id: prodigy-affinity
+name: PRODIGY Binding Affinity Prediction
+version: "2.5.1"
+category: structure
+description:
+  summary: Predicts protein-protein binding affinity (Delta G in kcal/mol and dissociation constant Kd) from intermolecular contacts and non-interacting surface properties using PRODIGY.
+  when_to_use: Use on a two-chain or multi-chain protein-protein complex (from RCSB PDB or OpenFold3 multimer prediction) to estimate binding strength between Partner A and Partner B.
+  citation: "Xue et al., Bioinformatics 2016 (PRODIGY)"
+  docs_url: "https://github.com/haddocking/prodigy"
+ports:
+  inputs:
+    - name: complex_structure
+      label: Input Protein Complex (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: affinity_table
+      label: Binding Affinity & Contact Breakdown (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: prodigy_affinity.tsv
+    - name: summary_report
+      label: PRODIGY Affinity Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: prodigy_summary.json
+parameters:
+  - name: selection_a
+    label: Partner A Chain Selection
+    type: string
+    default: "A"
+    help: Comma-separated chain IDs for binding partner A (e.g. 'A' or 'H,L').
+  - name: selection_b
+    label: Partner B Chain Selection
+    type: string
+    default: "B"
+    help: Comma-separated chain IDs for binding partner B (e.g. 'B').
+  - name: temperature_c
+    label: Temperature (C)
+    type: number
+    default: 25.0
+    min: 0.0
+    max: 100.0
+    help: Temperature in degrees Celsius used to convert predicted Delta G to dissociation constant Kd.
+  - name: distance_cutoff
+    label: Contact Distance Cutoff (A)
+    type: number
+    default: 5.5
+    min: 2.0
+    max: 10.0
+    help: Interatomic distance cutoff in Angstroms for counting interface contacts (default 5.5 A).
+  - name: acc_threshold
+    label: Accessibility Threshold
+    type: number
+    default: 0.05
+    min: 0.0
+    max: 1.0
+    help: Relative solvent accessibility cutoff used to classify non-interacting surface (NIS) residues (default 0.05).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.83"
+        freesasa: ">=2.2.1"
+        numpy: ">=2.0"
+      pypi_dependencies:
+        prodigy-prot: ">=2.5.1"
+    command:
+      - "python"
+      - "{tool_dir}/run_prodigy.py"
+      - "--input"
+      - "{inputs.complex_structure}"
+      - "--table-out"
+      - "{outputs.affinity_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--selection-a={params.selection_a}"
+      - "--selection-b={params.selection_b}"
+      - "--temperature={params.temperature_c}"
+      - "--distance-cutoff={params.distance_cutoff}"
+      - "--acc-threshold={params.acc_threshold}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: Apache-2.0

@@ -1,0 +1,163 @@
+schema_version: "1.0"
+id: gromacs-md
+name: GROMACS Production MD Simulation
+version: "2026.3"
+category: structure
+description:
+  summary: Runs an automated 4-stage GROMACS molecular dynamics protocol (Energy Minimization, NVT, NPT, and Production MD) with hardware-adaptive CUDA/OpenCL/CPU acceleration.
+  when_to_use: Use after GROMACS Enzyme-Ligand System Prep to relax, equilibrate, and simulate protein or protein-ligand dynamics in explicit water and ions.
+  citation: "Abraham et al., SoftwareX 2015 (GROMACS)"
+  docs_url: "https://manual.gromacs.org/current/user-guide/mdrun-performance.html"
+ports:
+  inputs:
+    - name: system_bundle
+      label: Solvated GROMACS System Bundle (.tar.gz)
+      type: md.system_bundle
+      cardinality: single
+      required: true
+  outputs:
+    - name: trajectory_bundle
+      label: GROMACS Trajectory Bundle (.tar.gz)
+      type: md.trajectory_bundle
+      cardinality: single
+      required: true
+      filename: trajectory_bundle.tar.gz
+    - name: final_complex_pdb
+      label: Final PBC-Centered Complex (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: final_complex.pdb
+    - name: trajectory_movie
+      label: 3D Trajectory Movie (Multi-MODEL PDB)
+      type: structure.pdb
+      cardinality: multi
+      required: true
+      filename: trajectory_movie.pdb
+    - name: thermo_log
+      label: Production Thermodynamics Log (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: md_thermo_log.tsv
+    - name: summary_report
+      label: MD Simulation Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: md_summary.json
+parameters:
+  - name: production_ns
+    label: Production MD Duration (ns)
+    type: number
+    default: 1.0
+    min: 0.002
+    max: 100.0
+    help: Production simulation length in nanoseconds (0.01 ns for quick tests, 1-10 ns for initial stability checks, 50-100 ns for binding stability).
+  - name: nvt_ps
+    label: NVT Equilibration (ps)
+    type: number
+    default: 100.0
+    min: 1.0
+    max: 2000.0
+    help: Constant-volume heating/equilibration time in picoseconds with heavy-atom position restraints (100 ps is standard).
+  - name: npt_ps
+    label: NPT Equilibration (ps)
+    type: number
+    default: 100.0
+    min: 1.0
+    max: 2000.0
+    help: Constant-pressure density equilibration time in picoseconds with position restraints (100 ps is standard).
+  - name: em_steps
+    label: Max Energy Minimization Steps
+    type: integer
+    default: 50000
+    min: 100
+    max: 200000
+    help: Maximum steepest-descent minimization steps (stops early once Fmax < 1000 kJ/mol/nm).
+  - name: temperature_k
+    label: Target Temperature (K)
+    type: number
+    default: 300.0
+    min: 100.0
+    max: 500.0
+    help: Simulation thermostat temperature in Kelvin (300 K is room/physiological baseline; 310 K is human body temperature).
+  - name: pressure_bar
+    label: Target Pressure (bar)
+    type: number
+    default: 1.0
+    min: 0.1
+    max: 100.0
+    help: Target barostat pressure in bar during NPT and production MD (1.0 bar = atmospheric pressure).
+  - name: timestep_fs
+    label: Integration Timestep (fs)
+    type: number
+    default: 2.0
+    min: 0.5
+    max: 2.0
+    help: MD integration step in femtoseconds using LINCS H-bond constraints (2.0 fs is standard).
+  - name: compute_device
+    label: Compute Device
+    type: enum
+    default: "auto"
+    options: ["auto", "gpu", "cpu"]
+    help: "auto uses CUDA (NVIDIA) or OpenCL (AMD/Intel) when available and falls back to multi-threaded CPU; gpu requires a GPU; cpu forces CPU-only execution."
+  - name: movie_frames
+    label: 3D Trajectory Movie Frames
+    type: integer
+    default: 50
+    min: 10
+    max: 200
+    help: Number of evenly spaced PBC-centered, backbone-fitted frames exported to trajectory_movie.pdb for 3D playback in the Results tab.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        gromacs: ">=2026.0"
+      cuda_dependencies:
+        gromacs:
+          version: ">=2026.0"
+          build: "nompi_cuda*"
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/run_md.py"
+      - "--system-bundle"
+      - "{inputs.system_bundle}"
+      - "--trajectory-out"
+      - "{outputs.trajectory_bundle}"
+      - "--pdb-out"
+      - "{outputs.final_complex_pdb}"
+      - "--movie-out"
+      - "{outputs.trajectory_movie}"
+      - "--thermo-out"
+      - "{outputs.thermo_log}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--production-ns={params.production_ns}"
+      - "--nvt-ps={params.nvt_ps}"
+      - "--npt-ps={params.npt_ps}"
+      - "--em-steps={params.em_steps}"
+      - "--temperature={params.temperature_k}"
+      - "--pressure={params.pressure_bar}"
+      - "--timestep-fs={params.timestep_fs}"
+      - "--compute-device={params.compute_device}"
+      - "--movie-frames={params.movie_frames}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 2.0
+        recommended: 8.0
+      gpu:
+        mode: optional
+        vram_gb: 4.0
+      env_size_mb: 650
+      db_size_gb: 0
+license: LGPL-2.1-or-later

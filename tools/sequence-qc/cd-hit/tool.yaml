@@ -1,0 +1,110 @@
+schema_version: "1.0"
+id: cd-hit
+name: CD-HIT Redundancy Clustering
+version: "4.8.1"
+category: sequence-qc
+description:
+  summary: Clusters protein sequences or alignments (FASTA, aligned FASTA, Stockholm, Clustal) by sequence identity using CD-HIT to remove duplicate or near-identical homologs while keeping one representative per cluster.
+  when_to_use: Use after homology search (jackhmmer sequences or alignment), MSA, or length filtering to dereplicate redundant sequences; if given an alignment, automatically strips gaps for clustering and also outputs the aligned representatives.
+  citation: "Fu et al., Bioinformatics 2012 (CD-HIT)"
+  docs_url: "https://github.com/weizhongli/cdhit/wiki"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Protein Sequences or Alignment
+      type: bio.any
+      cardinality: multi
+      required: true
+  outputs:
+    - name: clustered_fasta
+      label: Non-Redundant Representatives (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: non_redundant.fasta
+    - name: clustered_alignment
+      label: Non-Redundant Aligned Representatives (MSA FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: false
+      filename: non_redundant_aligned.fasta
+    - name: cluster_table
+      label: Cluster Membership Summary (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: cdhit_clusters.tsv
+    - name: summary_report
+      label: Clustering Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: cdhit_summary.json
+parameters:
+  - name: identity_threshold
+    label: Sequence Identity Cutoff (-c)
+    type: number
+    default: 0.90
+    min: 0.40
+    max: 1.00
+    help: Cluster identity threshold (0.90 removes sequences sharing >= 90% identity). Automatically selects the CD-HIT word size (-n 5/4/3/2).
+  - name: min_coverage_short
+    label: Min Coverage of Shorter Seq (-aS)
+    type: number
+    default: 0.80
+    min: 0.0
+    max: 1.0
+    help: Fraction of the shorter sequence that must align to cluster together (0.80 prevents short fragments collapsing onto full proteins).
+  - name: min_coverage_long
+    label: Min Coverage of Longer Seq (-aL)
+    type: number
+    default: 0.0
+    min: 0.0
+    max: 1.0
+    help: Optional minimum aligned fraction of the longer representative sequence (0.0 disables this check).
+  - name: memory_mb
+    label: Memory Limit in MB (-M)
+    type: integer
+    default: 4000
+    min: 200
+    max: 64000
+    help: Maximum RAM allocated to CD-HIT in megabytes (4000 MB is plenty for typical gene families; use 0 in CLI for unlimited).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        cd-hit: ">=4.8.1"
+    command:
+      - "python"
+      - "{tool_dir}/cluster.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--fasta-out"
+      - "{outputs.clustered_fasta}"
+      - "--aligned-out={outputs.clustered_alignment}"
+      - "--table-out"
+      - "{outputs.cluster_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--identity={params.identity_threshold}"
+      - "--cov-short={params.min_coverage_short}"
+      - "--cov-long={params.min_coverage_long}"
+      - "--memory-mb={params.memory_mb}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 95
+      db_size_gb: 0
+license: GPL-2.0-only
