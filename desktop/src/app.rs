@@ -770,8 +770,7 @@ impl LocalBiolabApp {
                         }
                     }
                     let settings = client.get_settings().ok();
-                    let history = client.get_run_history().unwrap_or_default();
-                    Ok((hw, tools, pipelines, settings, history))
+                    Ok((hw, tools, pipelines, settings, Vec::new()))
                 })();
                 match res {
                     Ok((hardware, tools, pipelines, settings, history)) => {
@@ -1592,6 +1591,7 @@ impl LocalBiolabApp {
                         self.sync_tools_into_snarl(self.tools.clone());
                     }
                     self.banner = None;
+                    self.spawn_refresh_history(ctx.clone());
                 }
                 WorkerEvent::ToolEnvChanged {
                     tool_id,

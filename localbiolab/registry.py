@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import threading
 from typing import Any
 
 import yaml
 
 from localbiolab.schema import ManifestValidationError, validate_tool_manifest
 from localbiolab.types import is_compatible
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_MANIFEST_CACHE_LOCK = threading.Lock()
+_MANIFEST_CACHE: dict[Path, tuple[int, int, "ToolPlugin"]] = {}
 
 
 class RegistryError(RuntimeError):
@@ -105,8 +110,25 @@ class ToolRegistry:
             )
             for manifest_path in candidates:
                 tool_dir = manifest_path.parent
+                stat = manifest_path.stat()
+                sig = (stat.st_mtime_ns, stat.st_size)
+                with _MANIFEST_CACHE_LOCK:
+                    cached = _MANIFEST_CACHE.get(manifest_path)
+                if cached is not None and cached[0] == sig[0] and cached[1] == sig[1]:
+                    plugin = cached[2]
+                    online_cfg = plugin.backends.get("online")
+                    adapter_ok = True
+                    if online_cfg is not None:
+                        root = tool_dir.resolve()
+                        adapter_path = (root / online_cfg["adapter"]).resolve()
+                        adapter_ok = adapter_path.is_relative_to(root) and adapter_path.is_file()
+                    if adapter_ok:
+                        if plugin.id in plugins:
+                            raise RegistryError(f"Duplicate tool ID '{plugin.id}' in {tool_dir}.")
+                        plugins[plugin.id] = plugin
+                        continue
                 try:
-                    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+                    raw = yaml.load(manifest_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
                 except yaml.YAMLError as exc:
                     raise RegistryError(f"Invalid YAML in {manifest_path}: {exc}") from exc
                 if not isinstance(raw, dict):
@@ -118,7 +140,10 @@ class ToolRegistry:
                 tid = raw["id"]
                 if tid in plugins:
                     raise RegistryError(f"Duplicate tool ID '{tid}' in {tool_dir}.")
-                plugins[tid] = ToolPlugin(id=tid, manifest=raw, directory=tool_dir)
+                plugin = ToolPlugin(id=tid, manifest=raw, directory=tool_dir)
+                with _MANIFEST_CACHE_LOCK:
+                    _MANIFEST_CACHE[manifest_path] = (sig[0], sig[1], plugin)
+                plugins[tid] = plugin
         return cls(plugins)
 
     def get(self, tool_id: str) -> ToolPlugin:

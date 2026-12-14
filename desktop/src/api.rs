@@ -111,14 +111,14 @@ impl ApiSidecar {
 
         let child = match cmd.spawn() {
             Ok(mut ch) => {
-                for _ in 0..60 {
+                for _ in 0..150 {
                     if api_is_listening() {
                         break;
                     }
                     if let Ok(Some(_)) = ch.try_wait() {
                         break;
                     }
-                    thread::sleep(Duration::from_millis(100));
+                    thread::sleep(Duration::from_millis(40));
                 }
                 Some(ch)
             }

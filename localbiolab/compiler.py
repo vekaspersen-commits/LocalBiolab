@@ -12,6 +12,8 @@ from localbiolab.registry import ToolPlugin, ToolRegistry, resolve_port_type
 from localbiolab.schema import ManifestValidationError, validate_preset
 from localbiolab.types import is_compatible
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 class GraphValidationError(ValueError):
     """Raised when a pipeline preset has unknown nodes, bad wiring, or cycles."""
@@ -33,7 +35,7 @@ def merge_node_params(plugin: ToolPlugin, raw_params: dict[str, Any] | None) -> 
 
 def load_preset(path: Path) -> dict[str, Any]:
     """Load and schema-validate a .localbiolab.yaml preset file."""
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
     if not isinstance(raw, dict):
         raise ManifestValidationError(f"Preset {path} must be a YAML mapping.")
     validate_preset(raw)

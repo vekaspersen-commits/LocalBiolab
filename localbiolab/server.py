@@ -531,7 +531,7 @@ def create_server(
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Field 'yaml' must be a string."})
                     return
                 try:
-                    data = yaml.safe_load(raw_yaml)
+                    data = yaml.load(raw_yaml, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
                     if not isinstance(data, dict):
                         raise ManifestValidationError("Preset YAML must define a mapping at the root.")
                     validate_preset(data)

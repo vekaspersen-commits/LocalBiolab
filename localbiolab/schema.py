@@ -276,6 +276,10 @@ PRESET_SCHEMA: dict[str, Any] = {
 }
 
 
+_TOOL_VALIDATOR = jsonschema.Draft202012Validator(TOOL_MANIFEST_SCHEMA)
+_PRESET_VALIDATOR = jsonschema.Draft202012Validator(PRESET_SCHEMA)
+
+
 class ManifestValidationError(ValueError):
     """Raised when a tool manifest or preset fails schema or semantic checks."""
 
@@ -283,7 +287,7 @@ class ManifestValidationError(ValueError):
 def validate_tool_manifest(manifest: dict[str, Any], tool_dir: Path) -> None:
     """Validate a tool manifest against schema, threading, port, and adapter rules."""
     try:
-        jsonschema.validate(instance=manifest, schema=TOOL_MANIFEST_SCHEMA)
+        _TOOL_VALIDATOR.validate(manifest)
     except jsonschema.ValidationError as exc:
         raise ManifestValidationError(f"Schema error in {tool_dir}: {exc.message}") from exc
 
@@ -334,6 +338,6 @@ def validate_tool_manifest(manifest: dict[str, Any], tool_dir: Path) -> None:
 def validate_preset(preset: dict[str, Any]) -> None:
     """Validate a .localbiolab.yaml preset structure."""
     try:
-        jsonschema.validate(instance=preset, schema=PRESET_SCHEMA)
+        _PRESET_VALIDATOR.validate(preset)
     except jsonschema.ValidationError as exc:
         raise ManifestValidationError(f"Preset schema error: {exc.message}") from exc
