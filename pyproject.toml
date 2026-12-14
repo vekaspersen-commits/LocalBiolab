@@ -7,7 +7,7 @@ name = "localbiolab"
 version = "0.1.0"
 description = "Local-first modular bioinformatics pipeline core and desktop backend."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "GPL-3.0-or-later" }
 authors = [
     { name = "Victor Emil Kaspersen", email = "vekaspersen@gmail.com" },
 ]

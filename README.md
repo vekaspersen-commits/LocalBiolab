@@ -82,5 +82,5 @@ python3 -m localbiolab.cli run --run-dir runs/my_run presets/benchmark-airway-de
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Full benchmark comparison against published datasets.
 - [`ADDING_TOOLS.md`](ADDING_TOOLS.md) — Plugin guide for adding your own tools (every tool is a self-contained folder under `tools/<category>/<tool-id>/tool.yaml` requiring **zero edits** to core app code).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines and PR checklist.
-- [`LICENSE`](LICENSE) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — MIT License for LocalBiolab and full upstream license attribution across all 80 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
+- [`LICENSE`](LICENSE), [`LICENSE.md`](LICENSE.md) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — **GNU GPL-3.0** license for LocalBiolab (commercial dual-licensing available on request), plus full upstream license attribution across all 80 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
 - [`CITATION.cff`](CITATION.cff) — Machine-readable citation metadata (click **Cite this repository** on GitHub).

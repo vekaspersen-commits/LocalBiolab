@@ -17,4 +17,4 @@ LocalBiolab uses a zero-coupling plugin contract: adding a tool requires **zero 
 
 ## License
 
-By contributing, you agree that your contributions to LocalBiolab itself will be licensed under the MIT License ([`LICENSE`](LICENSE)).
+By contributing, you agree that your contributions to LocalBiolab itself will be licensed under the GNU General Public License v3.0 ([`LICENSE`](LICENSE)).

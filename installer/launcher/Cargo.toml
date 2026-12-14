@@ -3,7 +3,7 @@ name = "localbiolab-launcher"
 version = "0.1.0"
 edition = "2021"
 description = "Windows launcher and first-time WSL2 setup wizard for LocalBiolab"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [[bin]]
 name = "LocalBiolab"

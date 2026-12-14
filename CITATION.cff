@@ -8,7 +8,7 @@ authors:
     email: "vekaspersen@gmail.com"
 repository-code: "https://github.com/vekaspersen-commits/LocalBiolab"
 url: "https://github.com/vekaspersen-commits/LocalBiolab"
-license: MIT
+license: GPL-3.0-or-later
 version: "0.1.0"
 date-released: "2026-12-14"
 keywords:
