@@ -263,6 +263,8 @@ pub struct AppSettings {
     pub default_runs_dir: String,
     #[serde(default)]
     pub default_cpu_cores: Option<u32>,
+    #[serde(default)]
+    pub default_ram_gb: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -158,14 +158,24 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(Path(settings["runs_dir"]).resolve(), (tmp_path / "runs").resolve())
                 self.assertIsNone(settings["default_cpu_cores"])
 
-                st, updated_cores = _req(f"{base}/api/settings", "POST", {"default_cpu_cores": 6})
+                st, updated_cores = _req(
+                    f"{base}/api/settings",
+                    "POST",
+                    {"default_cpu_cores": 6, "default_ram_gb": 8.0},
+                )
                 self.assertEqual(st, 200)
                 self.assertGreaterEqual(updated_cores["default_cpu_cores"], 1)
+                self.assertAlmostEqual(updated_cores["default_ram_gb"], 8.0)
                 self.assertEqual(Path(updated_cores["runs_dir"]).resolve(), (tmp_path / "runs").resolve())
 
-                st, cleared_cores = _req(f"{base}/api/settings", "POST", {"default_cpu_cores": None})
+                st, cleared_cores = _req(
+                    f"{base}/api/settings",
+                    "POST",
+                    {"default_cpu_cores": None, "default_ram_gb": None},
+                )
                 self.assertEqual(st, 200)
                 self.assertIsNone(cleared_cores["default_cpu_cores"])
+                self.assertIsNone(cleared_cores["default_ram_gb"])
 
                 custom_runs = tmp_path / "custom_outputs"
                 st, updated = _req(f"{base}/api/settings", "POST", {"runs_dir": str(custom_runs)})

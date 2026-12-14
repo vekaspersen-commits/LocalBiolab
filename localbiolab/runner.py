@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import threading
@@ -205,7 +206,12 @@ def execute_node(
             }
         if on_detail is not None:
             on_detail(f"Running {plugin.name} ({cpu_cores} core{'s' if cpu_cores != 1 else ''})...")
-        res = subprocess.run(wrapped_cmd, shell=False, capture_output=True, text=True)
+        child_env = os.environ.copy()
+        child_env["LOCALBIOLAB_CPU_CORES"] = str(cpu_cores)
+        max_ram_gb = env_manager.get_default_ram_gb()
+        if max_ram_gb is not None:
+            child_env["LOCALBIOLAB_MAX_RAM_GB"] = f"{max_ram_gb:.2f}"
+        res = subprocess.run(wrapped_cmd, shell=False, capture_output=True, text=True, env=child_env)
         if res.returncode != 0:
             raise ExecutionError(
                 f"Tool '{plugin.id}' failed (exit {res.returncode}): {res.stderr.strip()}"

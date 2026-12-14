@@ -265,6 +265,10 @@ pub struct LocalBiolabApp {
     runs_dir_input: String,
     default_cpu_cores: Option<u32>,
     default_cpu_cores_draft: u32,
+    default_ram_gb: Option<f32>,
+    default_ram_gb_draft: f32,
+    run_resources_open: bool,
+    run_split_rect: Option<egui::Rect>,
     run_history: Vec<RunHistoryEntry>,
     expanded_runs: BTreeSet<String>,
     expanded_result_nodes: BTreeSet<(String, String)>,
@@ -702,6 +706,10 @@ impl LocalBiolabApp {
             runs_dir_input: String::new(),
             default_cpu_cores: None,
             default_cpu_cores_draft: 4,
+            default_ram_gb: None,
+            default_ram_gb_draft: 8.0,
+            run_resources_open: false,
+            run_split_rect: None,
             run_history: Vec::new(),
             expanded_runs: BTreeSet::new(),
             expanded_result_nodes: BTreeSet::new(),
@@ -1112,11 +1120,16 @@ impl LocalBiolabApp {
         });
     }
 
-    fn spawn_set_default_cpu_cores(&self, ctx: egui::Context, cores: Option<u32>) {
+    fn spawn_set_execution_resources(
+        &self,
+        ctx: egui::Context,
+        cores: Option<u32>,
+        ram_gb: Option<f32>,
+    ) {
         let client = self.client.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            match client.set_default_cpu_cores(cores) {
+            match client.set_execution_resources(cores, ram_gb) {
                 Ok(settings) => {
                     let _ = tx.send(WorkerEvent::SettingsLoaded(settings));
                 }
@@ -1126,6 +1139,36 @@ impl LocalBiolabApp {
             }
             ctx.request_repaint();
         });
+    }
+
+    fn apply_global_cores_to_snarl(&mut self) -> usize {
+        let Some(target) = self.default_cpu_cores else {
+            return 0;
+        };
+        let max_cores = self
+            .hardware
+            .as_ref()
+            .map(|h| h.cpu_cores.max(1))
+            .unwrap_or(16);
+        let clamped = target.clamp(1, max_cores);
+        let mut updated = 0usize;
+        for (_, info) in self.snarl.nodes_ids_data_mut() {
+            let node = &mut info.value;
+            if node.mode == "local"
+                && node
+                    .tool
+                    .manifest
+                    .backends
+                    .local
+                    .as_ref()
+                    .map(|b| b.requirements.cpu_cores.supports_multithreading)
+                    .unwrap_or(false)
+            {
+                node.cpu_cores = clamped;
+                updated += 1;
+            }
+        }
+        updated
     }
 
     fn spawn_save_output_copy(
@@ -1581,8 +1624,22 @@ impl LocalBiolabApp {
                         self.runs_dir_input = s.runs_dir;
                         self.default_cpu_cores = s.default_cpu_cores;
                         self.default_cpu_cores_draft = s.default_cpu_cores.unwrap_or(fallback_cores);
+                        self.default_ram_gb = s.default_ram_gb;
+                        let fallback_ram = self
+                            .hardware
+                            .as_ref()
+                            .map(|h| {
+                                let max_r = (h.ram_gb as f32).max(1.0);
+                                (max_r * 0.75).max(1.0).min(max_r)
+                            })
+                            .unwrap_or(8.0);
+                        self.default_ram_gb_draft = s.default_ram_gb.unwrap_or(fallback_ram);
                     } else {
                         self.default_cpu_cores_draft = fallback_cores;
+                        if let Some(h) = &self.hardware {
+                            let max_r = (h.ram_gb as f32).max(1.0);
+                            self.default_ram_gb_draft = (max_r * 0.75).max(1.0).min(max_r);
+                        }
                     }
                     self.apply_run_history(ctx, history);
                     if self.snarl.node_ids().next().is_none() && !self.pipelines.is_empty() {
@@ -1735,6 +1792,7 @@ impl LocalBiolabApp {
                 WorkerEvent::SettingsLoaded(settings) => {
                     let dir_changed = self.runs_dir != settings.runs_dir;
                     let cores_changed = self.default_cpu_cores != settings.default_cpu_cores;
+                    let ram_changed = self.default_ram_gb != settings.default_ram_gb;
                     self.runs_dir = settings.runs_dir.clone();
                     self.default_runs_dir = settings.default_runs_dir;
                     self.runs_dir_input = settings.runs_dir;
@@ -1742,14 +1800,25 @@ impl LocalBiolabApp {
                     if let Some(c) = settings.default_cpu_cores {
                         self.default_cpu_cores_draft = c;
                     }
+                    self.default_ram_gb = settings.default_ram_gb;
+                    if let Some(r) = settings.default_ram_gb {
+                        self.default_ram_gb_draft = r;
+                    }
                     if dir_changed {
                         self.banner = Some((false, format!("Output folder set to {}", self.runs_dir)));
-                    } else if cores_changed {
-                        let msg = match self.default_cpu_cores {
-                            Some(c) => format!("Default CPU cores set to {c}"),
-                            None => "Default CPU cores reset to per-tool automatic".to_string(),
+                    } else if cores_changed || ram_changed {
+                        let cores_txt = match self.default_cpu_cores {
+                            Some(c) => format!("{c} CPU cores"),
+                            None => "Auto cores".to_string(),
                         };
-                        self.banner = Some((false, msg));
+                        let ram_txt = match self.default_ram_gb {
+                            Some(r) => format!("{r:.1} GB RAM"),
+                            None => "Auto RAM".to_string(),
+                        };
+                        self.banner = Some((
+                            false,
+                            format!("Execution resources updated: {cores_txt}, {ram_txt}"),
+                        ));
                     }
                 }
                 WorkerEvent::RunHistoryLoaded(list) => {
@@ -2014,15 +2083,15 @@ impl LocalBiolabApp {
                                     .map(|s| s.pause_requested)
                                     .unwrap_or(false);
 
-                                if ui
-                                    .button(RichText::new("Stop").color(pal.error))
-                                    .on_hover_text("Cancel remaining queued steps cleanly after the active step")
-                                    .clicked()
-                                {
-                                    self.trigger_cancel(ctx.clone());
-                                }
-
                                 if is_paused {
+                                    if ui
+                                        .button(RichText::new("Stop").color(pal.error))
+                                        .on_hover_text("Cancel remaining queued steps cleanly after the active step")
+                                        .clicked()
+                                    {
+                                        self.trigger_cancel(ctx.clone());
+                                    }
+
                                     if ui
                                         .button("Inspect Results")
                                         .on_hover_text("Open intermediate files generated up to this pause point")
@@ -2061,49 +2130,173 @@ impl LocalBiolabApp {
                                         self.trigger_resume(ctx.clone());
                                     }
                                 } else {
-                                    let pause_lbl = if pause_pending {
-                                        "Pausing after step..."
-                                    } else {
-                                        "Pause"
+                                    // Visual left-to-right order: [Status pill] [Pause | Stop] [Script & output]
+                                    egui::Frame::new()
+                                        .fill(pal.bg_surface)
+                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                        .corner_radius(6)
+                                        .inner_margin(Margin::symmetric(4, 2))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                ui.style_mut().spacing.interact_size.y = 22.0;
+                                                let pause_lbl = if pause_pending {
+                                                    "Pausing..."
+                                                } else {
+                                                    "Pause"
+                                                };
+                                                if ui
+                                                    .add_enabled(
+                                                        !pause_pending,
+                                                        egui::Button::new(
+                                                            RichText::new(pause_lbl).size(12.5).color(pal.warn),
+                                                        )
+                                                        .fill(Color32::TRANSPARENT)
+                                                        .stroke(Stroke::NONE),
+                                                    )
+                                                    .on_hover_text("Finish the active step, then pause to inspect outputs or edit downstream nodes")
+                                                    .clicked()
+                                                {
+                                                    self.trigger_pause(ctx.clone());
+                                                }
+
+                                                let (sep_rect, _) = ui.allocate_exact_size(
+                                                    vec2(1.0, 14.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().line_segment(
+                                                    [sep_rect.center_top(), sep_rect.center_bottom()],
+                                                    Stroke::new(1.0_f32, pal.border),
+                                                );
+
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("Stop").size(12.5).color(pal.error),
+                                                        )
+                                                        .fill(Color32::TRANSPARENT)
+                                                        .stroke(Stroke::NONE),
+                                                    )
+                                                    .on_hover_text("Cancel remaining queued steps cleanly after the active step")
+                                                    .clicked()
+                                                {
+                                                    self.trigger_cancel(ctx.clone());
+                                                }
+                                            });
+                                        });
+
+                                    let status_txt = match &self.run_status {
+                                        Some(st) if st.total_steps > 0 => format!(
+                                            "Running {}/{}",
+                                            st.current_step.max(1).min(st.total_steps),
+                                            st.total_steps
+                                        ),
+                                        _ => "Running...".to_string(),
                                     };
-                                    if ui
-                                        .add_enabled(
-                                            !pause_pending,
-                                            egui::Button::new(RichText::new(pause_lbl).color(pal.warn)),
-                                        )
-                                        .on_hover_text("Finish the currently executing step, then pause to inspect outputs or edit downstream nodes")
-                                        .clicked()
-                                    {
-                                        self.trigger_pause(ctx.clone());
-                                    }
+                                    egui::Frame::new()
+                                        .fill(pal.bg_input)
+                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                        .corner_radius(6)
+                                        .inner_margin(Margin::symmetric(8, 3))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.set_height(18.0);
+                                                let (dot_r, _) = ui.allocate_exact_size(
+                                                    vec2(7.0, 7.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(
+                                                    dot_r.center(),
+                                                    3.0,
+                                                    pal.online_ink,
+                                                );
+                                                ui.label(
+                                                    RichText::new(status_txt)
+                                                        .size(12.0)
+                                                        .color(pal.ink_secondary),
+                                                );
+                                            });
+                                        });
                                 }
                             } else {
-                                let run_resp = egui::Frame::new()
+                                let split_frame = egui::Frame::new()
                                     .fill(pal.accent)
                                     .corner_radius(6)
-                                    .inner_margin(Margin::symmetric(12, 4))
+                                    .inner_margin(Margin::symmetric(2, 2))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.set_height(18.0);
-                                            icons::draw_play(ui, 11.0, pal.accent_cta_ink);
-                                            ui.label(
-                                                RichText::new("Run pipeline")
-                                                    .font(semibold_font(13.0))
-                                                    .color(pal.accent_cta_ink),
+                                            ui.spacing_mut().item_spacing.x = 2.0;
+                                            let run_btn = ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Run pipeline")
+                                                            .font(semibold_font(13.0))
+                                                            .color(pal.accent_cta_ink),
+                                                    )
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .stroke(Stroke::NONE)
+                                                    .min_size(vec2(0.0, 22.0)),
+                                                )
+                                                .on_hover_text("Execute the pipeline with the configured CPU cores & RAM budget");
+                                            if run_btn.clicked() {
+                                                self.run_resources_open = false;
+                                                self.trigger_run(ctx.clone(), false);
+                                            }
+
+                                            let (div_rect, _) = ui.allocate_exact_size(
+                                                vec2(1.0, 16.0),
+                                                egui::Sense::hover(),
                                             );
+                                            ui.painter().line_segment(
+                                                [div_rect.center_top(), div_rect.center_bottom()],
+                                                Stroke::new(
+                                                    1.0_f32,
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                                                ),
+                                            );
+
+                                            let mut res_tip = "Allocate CPU cores & RAM for all multi-core local tools".to_string();
+                                            if self.default_cpu_cores.is_some() || self.default_ram_gb.is_some() {
+                                                let c_lbl = self
+                                                    .default_cpu_cores
+                                                    .map(|c| format!("{c} cores"))
+                                                    .unwrap_or_else(|| "Auto cores".to_string());
+                                                let r_lbl = self
+                                                    .default_ram_gb
+                                                    .map(|r| format!("{r:.1} GB RAM"))
+                                                    .unwrap_or_else(|| "Auto RAM".to_string());
+                                                res_tip = format!("Active budget: {c_lbl}, {r_lbl}\nClick to adjust");
+                                            }
+                                            let arrow_btn = ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("▾")
+                                                            .font(semibold_font(12.0))
+                                                            .color(pal.accent_cta_ink),
+                                                    )
+                                                    .fill(if self.run_resources_open {
+                                                        Color32::from_rgba_unmultiplied(0, 0, 0, 35)
+                                                    } else {
+                                                        Color32::TRANSPARENT
+                                                    })
+                                                    .stroke(Stroke::NONE)
+                                                    .min_size(vec2(22.0, 22.0)),
+                                                )
+                                                .on_hover_text(res_tip);
+                                            if arrow_btn.clicked() {
+                                                self.run_resources_open = !self.run_resources_open;
+                                            }
                                         });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click());
-                                if run_resp.clicked() {
-                                    self.trigger_run(ctx.clone(), false);
-                                }
+                                    });
+                                self.run_split_rect = Some(split_frame.response.rect);
 
                                 if ui.button("Dry run").clicked() {
+                                    self.run_resources_open = false;
                                     self.trigger_run(ctx.clone(), true);
                                 }
 
                                 if ui.button("Validate").clicked() {
+                                    self.run_resources_open = false;
                                     let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
                                     let client = self.client.clone();
                                     let tx = self.tx.clone();
@@ -2153,6 +2346,7 @@ impl LocalBiolabApp {
         let Some(job_id) = self.run_status.as_ref().map(|s| s.job_id.clone()) else {
             return;
         };
+        self.apply_global_cores_to_snarl();
         let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
         let client = self.client.clone();
         let tx = self.tx.clone();
@@ -2183,6 +2377,7 @@ impl LocalBiolabApp {
     }
 
     fn trigger_run(&mut self, ctx: egui::Context, dry_run: bool) {
+        self.apply_global_cores_to_snarl();
         self.is_running = true;
         self.banner = None;
         self.run_result = None;
@@ -2269,7 +2464,7 @@ impl LocalBiolabApp {
                             .color(pal.ink),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let desc_btn = egui::Button::new("Desc")
+                        let desc_btn = egui::Button::new("Description")
                             .selected(self.show_all_descriptions)
                             .small();
                         if ui
@@ -2283,7 +2478,7 @@ impl LocalBiolabApp {
                             }
                         }
                         if ui
-                            .small_button("Bulk Install...")
+                            .small_button("Bulk Install")
                             .on_hover_text("Select multiple or all local tools to install together")
                             .clicked()
                         {
@@ -2897,29 +3092,7 @@ impl LocalBiolabApp {
                         ui.add_space(10.0);
                     }
 
-                    let supports_threads = if node.mode == "local" {
-                        manifest
-                            .backends
-                            .local
-                            .as_ref()
-                            .map(|b| b.requirements.cpu_cores.supports_multithreading)
-                            .unwrap_or(false)
-                    } else {
-                        false
-                    };
-                    if supports_threads {
-                        ui.label(
-                            RichText::new(format!("CPU cores: {} of {}", node.cpu_cores, max_cores))
-                                .font(semibold_font(13.0))
-                                .color(pal.ink),
-                        );
-                        ui.add_space(4.0);
-                        ui.add(egui::Slider::new(&mut node.cpu_cores, 1..=max_cores));
-                        ui.add_space(12.0);
-                        ui.separator();
-                        ui.add_space(10.0);
-                    }
-
+                    let _ = max_cores;
                     if !manifest.ports.inputs.is_empty() {
                         ui.label(
                             RichText::new("Direct input file paths (optional)")
@@ -3397,6 +3570,175 @@ impl LocalBiolabApp {
 
         if resolved_pdb.is_some() || resolved_path.is_some() {
             self.spawn_docking_preview_fetch(ctx, resolved_pdb, resolved_path);
+        }
+    }
+
+    fn draw_run_resources_popover(&mut self, ctx: &egui::Context, pal: Palette) {
+        if !self.run_resources_open || self.is_running {
+            self.run_resources_open = false;
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.run_resources_open = false;
+            return;
+        }
+
+        let max_cores = self
+            .hardware
+            .as_ref()
+            .map(|h| h.cpu_cores.max(1))
+            .unwrap_or(16);
+        let max_ram = self
+            .hardware
+            .as_ref()
+            .map(|h| (h.ram_gb as f32).max(1.0))
+            .unwrap_or(32.0_f32);
+        self.default_cpu_cores_draft = self.default_cpu_cores_draft.clamp(1, max_cores);
+        self.default_ram_gb_draft = self.default_ram_gb_draft.clamp(1.0_f32, max_ram);
+
+        let screen = ctx.content_rect();
+        let anchor = self
+            .run_split_rect
+            .map(|r| egui::pos2(r.right().min(screen.right() - 12.0), r.bottom() + 6.0))
+            .unwrap_or_else(|| egui::pos2(screen.right() - 140.0, 50.0));
+
+        let mut changed_to_persist = false;
+        let area_resp = egui::Area::new(egui::Id::new("run_resources_popover"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(anchor)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.bg_panel)
+                    .stroke(Stroke::new(1.0_f32, pal.border_strong))
+                    .corner_radius(8)
+                    .inner_margin(Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_width(276.0);
+                        ui.label(
+                            RichText::new("Execution resources")
+                                .font(semibold_font(13.5))
+                                .color(pal.ink),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("Applies to all multi-core local tools in this run")
+                                .size(11.5)
+                                .color(pal.ink_secondary),
+                        );
+                        ui.add_space(10.0);
+
+                        // CPU cores row
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("CPU cores")
+                                    .font(semibold_font(12.5))
+                                    .color(pal.ink),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let label = match self.default_cpu_cores {
+                                    Some(c) => format!("{c} / {max_cores}"),
+                                    None => format!("Auto ({})", self.default_cpu_cores_draft),
+                                };
+                                ui.label(
+                                    RichText::new(label)
+                                        .font(FontId::monospace(11.5))
+                                        .color(if self.default_cpu_cores.is_some() {
+                                            pal.accent_ink
+                                        } else {
+                                            pal.ink_secondary
+                                        }),
+                                );
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let cpu_slider = ui.add(
+                            egui::Slider::new(&mut self.default_cpu_cores_draft, 1..=max_cores)
+                                .show_value(false),
+                        );
+                        if cpu_slider.changed() {
+                            self.default_cpu_cores = Some(self.default_cpu_cores_draft);
+                            self.apply_global_cores_to_snarl();
+                        }
+                        if cpu_slider.drag_stopped() {
+                            changed_to_persist = true;
+                        }
+
+                        ui.add_space(10.0);
+
+                        // RAM allocation row
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("RAM limit")
+                                    .font(semibold_font(12.5))
+                                    .color(pal.ink),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let label = match self.default_ram_gb {
+                                    Some(r) => format!("{r:.1} / {max_ram:.1} GB"),
+                                    None => format!("Auto ({:.1} GB)", max_ram),
+                                };
+                                ui.label(
+                                    RichText::new(label)
+                                        .font(FontId::monospace(11.5))
+                                        .color(if self.default_ram_gb.is_some() {
+                                            pal.accent_ink
+                                        } else {
+                                            pal.ink_secondary
+                                        }),
+                                );
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let ram_slider = ui.add(
+                            egui::Slider::new(&mut self.default_ram_gb_draft, 1.0..=max_ram)
+                                .step_by(0.5)
+                                .show_value(false),
+                        );
+                        if ram_slider.changed() {
+                            self.default_ram_gb = Some(self.default_ram_gb_draft);
+                        }
+                        if ram_slider.drag_stopped() {
+                            changed_to_persist = true;
+                        }
+
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Reset to Auto").clicked() {
+                                self.default_cpu_cores = None;
+                                self.default_ram_gb = None;
+                                changed_to_persist = true;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Done").clicked() {
+                                    changed_to_persist = true;
+                                    self.run_resources_open = false;
+                                }
+                            });
+                        });
+                    });
+            });
+
+        if changed_to_persist {
+            self.spawn_set_execution_resources(
+                ctx.clone(),
+                self.default_cpu_cores,
+                self.default_ram_gb,
+            );
+        }
+
+        // Dismiss popover when clicking outside both the popover and the split button
+        if self.run_resources_open && ctx.input(|i| i.pointer.primary_clicked()) {
+            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                let in_pop = area_resp.response.rect.contains(pos);
+                let in_btn = self.run_split_rect.map(|r| r.contains(pos)).unwrap_or(false);
+                if !in_pop && !in_btn {
+                    self.run_resources_open = false;
+                }
+            }
         }
     }
 
@@ -4929,27 +5271,16 @@ impl LocalBiolabApp {
                                 }
                             });
                         if let Some(target_cores) = core_setting_to_save {
-                            self.spawn_set_default_cpu_cores(ctx.clone(), target_cores);
+                            self.spawn_set_execution_resources(
+                                ctx.clone(),
+                                target_cores,
+                                self.default_ram_gb,
+                            );
                         }
                         if apply_cores_to_pipeline {
-                            let target = self.default_cpu_cores_draft.clamp(1, max_cores);
-                            let mut updated = 0usize;
-                            for (_, info) in self.snarl.nodes_ids_data_mut() {
-                                let node = &mut info.value;
-                                if node.mode == "local"
-                                    && node
-                                        .tool
-                                        .manifest
-                                        .backends
-                                        .local
-                                        .as_ref()
-                                        .map(|b| b.requirements.cpu_cores.supports_multithreading)
-                                        .unwrap_or(false)
-                                {
-                                    node.cpu_cores = target;
-                                    updated += 1;
-                                }
-                            }
+                            self.default_cpu_cores = Some(self.default_cpu_cores_draft.clamp(1, max_cores));
+                            let updated = self.apply_global_cores_to_snarl();
+                            let target = self.default_cpu_cores.unwrap_or(1);
                             self.banner = Some((
                                 false,
                                 format!(
@@ -6369,6 +6700,7 @@ impl eframe::App for LocalBiolabApp {
         }
         self.handle_palette_tool_drag_and_drop(ctx, canvas_rect, pal);
         self.record_undo_checkpoint(ctx);
+        self.draw_run_resources_popover(ctx, pal);
         self.draw_docking_box_popup(ctx, pal);
         self.draw_bulk_install_modal(ctx, pal);
         self.structure_webview.end_frame();
@@ -6462,6 +6794,10 @@ mod tests {
             runs_dir_input: String::new(),
             default_cpu_cores: None,
             default_cpu_cores_draft: 4,
+            default_ram_gb: None,
+            default_ram_gb_draft: 8.0,
+            run_resources_open: false,
+            run_split_rect: None,
             run_history: vec![RunHistoryEntry {
                 run_id: "20261125-trine".to_string(),
                 pipeline: "Trine SOP with a Very Long Pipeline Title".to_string(),

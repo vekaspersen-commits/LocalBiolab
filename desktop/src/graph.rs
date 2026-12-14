@@ -5,7 +5,7 @@ use std::rc::Rc;
 use eframe::egui::{
     self, emath::TSTransform, epaint::PathShape, layers::ShapeIdx, pos2, vec2, Align, Color32,
     CornerRadius, FontFamily, FontId, Id, Layout, Margin, Painter, PointerButton, Pos2, Rect,
-    RichText, Shape, Stroke, Style, TextStyle, Ui,
+    RichText, Shape, Stroke, Style, TextStyle, Ui, Vec2,
 };
 use egui_snarl::{
     ui::{AnyPins, BackgroundPattern, PinInfo, PinWireInfo, SnarlPin, SnarlStyle, SnarlViewer},
@@ -290,11 +290,62 @@ pub fn duplicate_node(
     Some(new_nid)
 }
 
-/// Arrange nodes left-to-right by topological depth while preserving relative vertical order.
+/// Conservative unscaled bounding box for a `BioNode` under `NodeLayout::sandwich()`.
+pub fn estimated_node_size(node: &BioNode) -> Vec2 {
+    let name_chars = node.tool.manifest.name.chars().count() as f32;
+    let header_lines = (name_chars / 20.0).ceil().max(1.0);
+    let badge_count = 1
+        + usize::from(format_io_badge(&node.parameters).is_some())
+        + usize::from(
+            node.mode == "local"
+                && node
+                    .tool
+                    .manifest
+                    .backends
+                    .local
+                    .as_ref()
+                    .map(|b| b.requirements.gpu.mode == "required")
+                    .unwrap_or(false),
+        )
+        + usize::from(node.pause_after);
+    let badge_rows = if badge_count > 3 { 2.0 } else { 1.0 };
+    let mut height = 64.0 + header_lines * 18.0 + badge_rows * 24.0;
+
+    for port in node
+        .tool
+        .manifest
+        .ports
+        .inputs
+        .iter()
+        .chain(node.tool.manifest.ports.outputs.iter())
+    {
+        let label_chars = port.label.chars().count() as f32;
+        let wrapped_lines = (label_chars / 20.0).ceil().max(1.0);
+        height += (wrapped_lines * 16.5 + 8.0).max(26.0) + 4.0;
+    }
+
+    if node.mode == "local" && !node.tool.installed {
+        height += 24.0;
+    }
+    if node.run_status.is_some() {
+        height += 24.0;
+    }
+
+    vec2(NODE_CONTENT_WIDTH + 48.0, height + 28.0)
+}
+
+/// Arrange nodes left-to-right by topological depth while sizing each row to prevent overlaps.
 pub fn auto_layout_snarl(snarl: &mut Snarl<BioNode>) {
-    let node_entries: Vec<(NodeId, f32, String)> = snarl
+    let node_entries: Vec<(NodeId, f32, String, Vec2)> = snarl
         .nodes_ids_data()
-        .map(|(nid, info)| (nid, info.pos.y, info.value.id.clone()))
+        .map(|(nid, info)| {
+            (
+                nid,
+                info.pos.y,
+                info.value.id.clone(),
+                estimated_node_size(&info.value),
+            )
+        })
         .collect();
     if node_entries.is_empty() {
         return;
@@ -302,7 +353,7 @@ pub fn auto_layout_snarl(snarl: &mut Snarl<BioNode>) {
 
     let mut adj: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     let mut indeg: HashMap<NodeId, usize> = HashMap::new();
-    for &(nid, _, _) in &node_entries {
+    for &(nid, _, _, _) in &node_entries {
         adj.entry(nid).or_default();
         indeg.entry(nid).or_insert(0);
     }
@@ -321,13 +372,13 @@ pub fn auto_layout_snarl(snarl: &mut Snarl<BioNode>) {
 
     let mut layer: HashMap<NodeId, usize> = HashMap::new();
     let mut queue: VecDeque<NodeId> = VecDeque::new();
-    let mut sorted_roots: Vec<(NodeId, f32, String)> = node_entries
+    let mut sorted_roots: Vec<(NodeId, f32, String, Vec2)> = node_entries
         .iter()
-        .filter(|(nid, _, _)| indeg.get(nid).copied().unwrap_or(0) == 0)
+        .filter(|(nid, _, _, _)| indeg.get(nid).copied().unwrap_or(0) == 0)
         .cloned()
         .collect();
     sorted_roots.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
-    for (nid, _, _) in sorted_roots {
+    for (nid, _, _, _) in sorted_roots {
         layer.insert(nid, 0);
         queue.push_back(nid);
     }
@@ -352,8 +403,8 @@ pub fn auto_layout_snarl(snarl: &mut Snarl<BioNode>) {
 
     let max_assigned = layer.values().copied().max().unwrap_or(0);
     let mut fallback_layer = if layer.is_empty() { 0 } else { max_assigned + 1 };
-    let mut by_layer: BTreeMap<usize, Vec<(NodeId, f32, String)>> = BTreeMap::new();
-    for (nid, y, id) in node_entries {
+    let mut by_layer: BTreeMap<usize, Vec<(NodeId, f32, String, Vec2)>> = BTreeMap::new();
+    for (nid, y, id, size) in node_entries {
         let l = match layer.get(&nid).copied() {
             Some(l) => l,
             None => {
@@ -362,19 +413,26 @@ pub fn auto_layout_snarl(snarl: &mut Snarl<BioNode>) {
                 l
             }
         };
-        by_layer.entry(l).or_default().push((nid, y, id));
+        by_layer.entry(l).or_default().push((nid, y, id, size));
     }
 
-    for (l, mut group) in by_layer {
+    let mut cur_x = 80.0_f32;
+    const COL_GAP: f32 = 120.0;
+    const ROW_GAP: f32 = 44.0;
+    for (_l, mut group) in by_layer {
         group.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
-        for (row, (nid, _, _)) in group.into_iter().enumerate() {
+        let col_w = group
+            .iter()
+            .map(|(_, _, _, sz)| sz.x)
+            .fold(NODE_CONTENT_WIDTH + 48.0, f32::max);
+        let mut cur_y = 80.0_f32;
+        for (nid, _, _, sz) in group {
             if let Some(info) = snarl.get_node_info_mut(nid) {
-                info.pos = pos2(
-                    (80.0 + (l as f32) * 300.0) * CRISP_SCALE,
-                    (80.0 + (row as f32) * 190.0) * CRISP_SCALE,
-                );
+                info.pos = pos2(cur_x * CRISP_SCALE, cur_y * CRISP_SCALE);
             }
+            cur_y += sz.y + ROW_GAP;
         }
+        cur_x += col_w + COL_GAP;
     }
 }
 
@@ -1423,17 +1481,6 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         let s = ui_scale(ui);
         let data = &snarl[node];
         let is_online = data.mode == "online";
-        let supports_threads = if is_online {
-            false
-        } else {
-            data.tool
-                .manifest
-                .backends
-                .local
-                .as_ref()
-                .map(|b| b.requirements.cpu_cores.supports_multithreading)
-                .unwrap_or(false)
-        };
         let io_badge = format_io_badge(&data.parameters);
         let pal = self.palette;
 
@@ -1490,23 +1537,6 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                                     egui::Label::new(
                                         RichText::new(io_label)
                                             .size(10.5 * s)
-                                            .color(pal.ink_secondary),
-                                    )
-                                    .selectable(false),
-                                );
-                            });
-                    }
-
-                    if supports_threads {
-                        egui::Frame::new()
-                            .fill(pal.badge_muted_bg)
-                            .corner_radius(scaled_radius(6.0, s))
-                            .inner_margin(scaled_margin(5.0, 2.0, s))
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!("{}c", data.cpu_cores))
-                                            .size(11.0 * s)
                                             .color(pal.ink_secondary),
                                     )
                                     .selectable(false),
@@ -2243,5 +2273,56 @@ mod tests {
         assert_eq!(pb.x, pc.x);
         assert_ne!(pb.y, pc.y);
         assert!(pb.x < pd.x);
+
+        // Tall multi-port nodes stacked in the same layer must never overlap vertically.
+        let tall_tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "tall-tool",
+                "name": "Very Long Multi-Output Bioinformatics Node Name",
+                "version": "1.0",
+                "category": "docking",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": {
+                    "inputs": [
+                        { "name": "in1", "label": "Prepared Receptor Structure (PDBQT)", "type": "structure.pdbqt", "cardinality": "single", "required": true },
+                        { "name": "in2", "label": "Prepared Ligand Pose (PDBQT)", "type": "ligand.pdbqt", "cardinality": "single", "required": true },
+                        { "name": "in3", "label": "AutoGrid4 Docking Map (FLD)", "type": "docking.grid_fld", "cardinality": "single", "required": false }
+                    ],
+                    "outputs": [
+                        { "name": "out1", "label": "Docking Affinity Table (TSV)", "type": "table.tsv", "cardinality": "single", "required": true },
+                        { "name": "out2", "label": "Best Docked Protein-Ligand Complex (PDB)", "type": "structure.pdb", "cardinality": "single", "required": true },
+                        { "name": "out3", "label": "Top Docked Ligand Conformation (PDBQT)", "type": "ligand.pdbqt", "cardinality": "single", "required": true },
+                        { "name": "out4", "label": "Pocket Surrounding Residues (TSV)", "type": "table.tsv", "cardinality": "single", "required": true },
+                        { "name": "out5", "label": "Execution Summary Report (JSON)", "type": "report.json", "cardinality": "single", "required": true }
+                    ]
+                },
+                "parameters": [],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+        let make_tall = |id: &str| BioNode {
+            id: id.to_string(),
+            tool: tall_tool.clone(),
+            mode: "local".to_string(),
+            cpu_cores: 1,
+            pause_after: false,
+            parameters: Map::new(),
+            static_inputs: BTreeMap::new(),
+            run_status: Some("Queued".to_string()),
+        };
+        let mut tall_snarl = Snarl::new();
+        let t1 = tall_snarl.insert_node(pos2(0.0, 0.0), make_tall("t1"));
+        let t2 = tall_snarl.insert_node(pos2(0.0, 10.0), make_tall("t2"));
+        auto_layout_snarl(&mut tall_snarl);
+        let pt1 = tall_snarl.get_node_info(t1).unwrap().pos;
+        let pt2 = tall_snarl.get_node_info(t2).unwrap().pos;
+        let est_h = estimated_node_size(&tall_snarl[t1]).y * CRISP_SCALE;
+        assert!(pt2.y - pt1.y > est_h);
     }
 }

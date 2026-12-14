@@ -314,11 +314,18 @@ impl ApiClient {
         )
     }
 
-    pub fn set_default_cpu_cores(&self, cores: Option<u32>) -> Result<AppSettings, String> {
+    pub fn set_execution_resources(
+        &self,
+        cores: Option<u32>,
+        ram_gb: Option<f32>,
+    ) -> Result<AppSettings, String> {
         decode_response(
             self.short_agent
                 .post(&format!("{BASE_URL}/api/settings"))
-                .send_json(json!({ "default_cpu_cores": cores })),
+                .send_json(json!({
+                    "default_cpu_cores": cores,
+                    "default_ram_gb": ram_gb,
+                })),
         )
     }
 

@@ -340,6 +340,7 @@ def create_server(
                         "runs_dir": str(_active_runs_dir()),
                         "default_runs_dir": str(default_runs_dir),
                         "default_cpu_cores": manager.get_default_cpu_cores(),
+                        "default_ram_gb": manager.get_default_ram_gb(),
                     },
                 )
                 return
@@ -624,12 +625,24 @@ def create_server(
                         )
                         return
                     manager.set_default_cpu_cores(raw_cores)
+                if "default_ram_gb" in body:
+                    raw_ram = body.get("default_ram_gb")
+                    if raw_ram is not None and (
+                        isinstance(raw_ram, bool) or not isinstance(raw_ram, (int, float))
+                    ):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "Field 'default_ram_gb' must be a positive number or null."},
+                        )
+                        return
+                    manager.set_default_ram_gb(float(raw_ram) if raw_ram is not None else None)
                 self._send_json(
                     HTTPStatus.OK,
                     {
                         "runs_dir": str(_active_runs_dir()),
                         "default_runs_dir": str(default_runs_dir),
                         "default_cpu_cores": manager.get_default_cpu_cores(),
+                        "default_ram_gb": manager.get_default_ram_gb(),
                     },
                 )
                 return

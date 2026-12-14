@@ -130,6 +130,27 @@ class EnvManager:
         self._save_state(state)
         return clamped
 
+    def get_default_ram_gb(self) -> float | None:
+        """Return configured global RAM limit in GB, or None when using host auto RAM."""
+        raw = self._load_state().get("default_ram_gb")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
+            return None
+        max_ram = max(1.0, float(self.hw.ram_gb))
+        return round(max(1.0, min(float(raw), max_ram)), 2)
+
+    def set_default_ram_gb(self, ram_gb: float | None) -> float | None:
+        """Persist a global RAM limit in GB (clamped to host RAM), or clear to None."""
+        state = self._load_state()
+        if ram_gb is None or ram_gb <= 0:
+            state.pop("default_ram_gb", None)
+            self._save_state(state)
+            return None
+        max_ram = max(1.0, float(self.hw.ram_gb))
+        clamped = round(max(1.0, min(float(ram_gb), max_ram)), 2)
+        state["default_ram_gb"] = clamped
+        self._save_state(state)
+        return clamped
+
     def tool_env_dir(self, tool_id: str) -> Path:
         return self.env_root / tool_id
 
