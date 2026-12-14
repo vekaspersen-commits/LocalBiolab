@@ -49,7 +49,7 @@ Instead of dozens of tiny 3-node fragments, LocalBiolab ships with **9 curated p
 ## Getting Started
 
 ### Windows Installer (`LocalBiolab-Setup-0.1.0.exe`)
-Download and run [`installer/dist/LocalBiolab-Setup-0.1.0.exe`](installer/dist/LocalBiolab-Setup-0.1.0.exe) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
+Download `LocalBiolab-Setup-0.1.0.exe` from [GitHub Releases](https://github.com/vekaspersen-commits/LocalBiolab/releases) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
 
 ### Linux (From Source)
 ```bash
@@ -81,6 +81,6 @@ python3 -m localbiolab.cli run --run-dir runs/my_run presets/benchmark-airway-de
 - [`HOW_TO_USE.md`](HOW_TO_USE.md) — Step-by-step user guide (installation, canvas editing, breakpoints/pause/resume, viewers, troubleshooting).
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Full benchmark comparison against published datasets.
 - [`ADDING_TOOLS.md`](ADDING_TOOLS.md) — Plugin guide for adding your own tools (every tool is a self-contained folder under `tools/<category>/<tool-id>/tool.yaml` requiring **zero edits** to core app code).
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) & [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Contribution workflow and community guidelines.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines and PR checklist.
 - [`LICENSE`](LICENSE) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — MIT License for LocalBiolab and full upstream license attribution across all 80 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
 - [`CITATION.cff`](CITATION.cff) — Machine-readable citation metadata (click **Cite this repository** on GitHub).
