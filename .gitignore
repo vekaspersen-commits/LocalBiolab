@@ -23,6 +23,7 @@ installer/tool_sections.nsh
 runs/
 cache/
 tmp/
+github_upload/
 
 # Project planning, knowledge base & agent config (dev-only)
 knowledge/
