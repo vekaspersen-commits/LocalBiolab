@@ -15,4 +15,4 @@ labels: enhancement
 - Outputs (e.g. `table.tsv`, `image.png`):
 
 **Why It Fits LocalBiolab**
-Briefly describe what workflow this unlocks for wet-lab biologists or students.
+Briefly describe what workflow this unlocks for wet/dry-lab biologists or students.
