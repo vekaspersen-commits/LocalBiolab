@@ -40,8 +40,15 @@ class CompilerAndRunnerTests(unittest.TestCase):
             out_py = Path(tmp) / "pipeline.py"
             source = compile_script(self.preset, self.registry, output_path=out_py)
             self.assertTrue(out_py.is_file())
-            compile(source, str(out_py), "exec")
             self.assertIn("1. Enzyme Engineering: Evolution-Guided Stabilization & Cloning (1LYZ)", source)
+            self.assertIn("STEPS = [", source)
+            self.assertIn("CONNECTIONS = [", source)
+            self.assertNotIn("'layout':", source)
+
+            ns: dict[str, object] = {}
+            exec(compile(source, str(out_py), "exec"), ns)
+            reconstructed = ns["PRESET"]
+            self.assertEqual(validate_graph(reconstructed, self.registry), order)
 
     def test_rejects_cycle_and_incompatible_edge(self) -> None:
         cyclic = copy.deepcopy(self.preset)
