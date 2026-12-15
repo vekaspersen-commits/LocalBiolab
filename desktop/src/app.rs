@@ -27,6 +27,7 @@ use crate::models::{
     category_display_name, category_sort_rank, format_bytes, AlignmentData, AppSettings,
     HostHardware, Preset, PresetMetadata, PreviewStructureResponse, RunFilePreview,
     RunHistoryEntry, RunJobStatus, RunManifest, StructureData, ToolManifest, ToolSummary,
+    UpdateCheckResponse,
 };
 use crate::theme::{Palette, ThemeMode};
 use crate::viewers::{self, AlignmentViewState, DockingBoxSpec, StructureViewState};
@@ -179,6 +180,7 @@ enum WorkerEvent {
         preset: Preset,
     },
     ScriptExported(PathBuf),
+    UpdateChecked(UpdateCheckResponse),
     Error(String),
 }
 
@@ -324,6 +326,7 @@ pub struct LocalBiolabApp {
     last_screen_size: Vec2,
     swapchain_flush_frames: u8,
     banner: Option<(bool, String)>,
+    available_update: Option<UpdateCheckResponse>,
 }
 
 fn configure_fonts(ctx: &egui::Context) {
@@ -781,6 +784,7 @@ impl LocalBiolabApp {
             last_screen_size: Vec2::ZERO,
             swapchain_flush_frames: 3,
             banner: None,
+            available_update: None,
         };
         app.spawn_initial_load(cc.egui_ctx.clone());
         app
@@ -861,6 +865,19 @@ impl LocalBiolabApp {
             };
             let _ = tx.send(evt);
             ctx.request_repaint();
+        });
+    }
+
+    fn spawn_update_check(&self, ctx: egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if let Ok(upd) = client.check_updates() {
+                if upd.update_available {
+                    let _ = tx.send(WorkerEvent::UpdateChecked(upd));
+                    ctx.request_repaint();
+                }
+            }
         });
     }
 
@@ -1762,6 +1779,7 @@ impl LocalBiolabApp {
                     }
                     self.banner = None;
                     self.spawn_refresh_history(ctx.clone());
+                    self.spawn_update_check(ctx.clone());
                 }
                 WorkerEvent::ToolEnvChanged {
                     tool_id,
@@ -2031,6 +2049,11 @@ impl LocalBiolabApp {
                 }
                 WorkerEvent::ScriptExported(path) => {
                     self.banner = Some((false, format!("Exported script to {}", path.display())));
+                }
+                WorkerEvent::UpdateChecked(upd) => {
+                    if upd.update_available {
+                        self.available_update = Some(upd);
+                    }
                 }
                 WorkerEvent::Error(err) => {
                     self.busy_tool_id = None;
@@ -3053,23 +3076,7 @@ impl LocalBiolabApp {
             self.add_tool_to_canvas(&tool);
         }
         if let Some(tid) = install_id {
-            self.busy_tool_id = Some(tid.clone());
-            self.banner = Some((false, format!("Installing isolated environment for {tid}...")));
-            let client = self.client.clone();
-            let tx = self.tx.clone();
-            let ctx_c = ctx.clone();
-            thread::spawn(move || {
-                let evt = match client.install_tool(&tid).and_then(|_| client.get_tools()) {
-                    Ok(tools) => WorkerEvent::ToolEnvChanged {
-                        tool_id: tid,
-                        installed: true,
-                        tools,
-                    },
-                    Err(err) => WorkerEvent::Error(err),
-                };
-                let _ = tx.send(evt);
-                ctx_c.request_repaint();
-            });
+            self.spawn_install_tool(ctx, tid);
         }
         if let Some(tid) = uninstall_id {
             self.busy_tool_id = Some(tid.clone());
@@ -3091,6 +3098,26 @@ impl LocalBiolabApp {
         }
     }
 
+    fn spawn_install_tool(&mut self, ctx: &egui::Context, tid: String) {
+        self.busy_tool_id = Some(tid.clone());
+        self.banner = Some((false, format!("Installing isolated environment for {tid}...")));
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx_c = ctx.clone();
+        thread::spawn(move || {
+            let evt = match client.install_tool(&tid).and_then(|_| client.get_tools()) {
+                Ok(tools) => WorkerEvent::ToolEnvChanged {
+                    tool_id: tid,
+                    installed: true,
+                    tools,
+                },
+                Err(err) => WorkerEvent::Error(err),
+            };
+            let _ = tx.send(evt);
+            ctx_c.request_repaint();
+        });
+    }
+
     fn draw_inspector_panel(&mut self, ctx: &egui::Context, pal: Palette) {
         let Some(node_id) = self.selected_node else {
             return;
@@ -3104,6 +3131,9 @@ impl LocalBiolabApp {
         let mut open_box_preview = false;
         let mut persist_mode: Option<(String, String)> = None;
         let mut pick_file_request: Option<(String, bool, String)> = None;
+        let mut install_tool_id: Option<String> = None;
+        let busy_tid = self.busy_tool_id.clone();
+        let bulk_busy = self.bulk_install_progress.is_some();
         let max_cores = self
             .hardware
             .as_ref()
@@ -3157,6 +3187,89 @@ impl LocalBiolabApp {
                         }
                     });
                 });
+                let needs_local_install = manifest.backends.local.is_some()
+                    && !node.tool.installed
+                    && (node.mode != "online" || manifest.backends.online.is_none());
+                if needs_local_install {
+                    let is_this_installing = busy_tid.as_deref() == Some(manifest.id.as_str());
+                    let size_suffix = manifest
+                        .backends
+                        .local
+                        .as_ref()
+                        .map(|local| {
+                            if local.requirements.db_size_gb > 0.0 {
+                                format!(
+                                    " · {:.0} MB + {:.0} GB DB",
+                                    local.requirements.env_size_mb, local.requirements.db_size_gb
+                                )
+                            } else if local.requirements.env_size_mb > 0.0 {
+                                format!(" · {:.0} MB", local.requirements.env_size_mb)
+                            } else {
+                                String::new()
+                            }
+                        })
+                        .unwrap_or_default();
+                    ui.add_space(6.0);
+                    egui::Frame::new()
+                        .fill(pal.bg_input)
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .corner_radius(5)
+                        .inner_margin(Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                if is_this_installing {
+                                    ui.spinner();
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new("Installing environment...")
+                                            .size(12.0)
+                                            .color(pal.accent_ink),
+                                    );
+                                } else {
+                                    let (dot_rect, _) =
+                                        ui.allocate_exact_size(vec2(8.0, 12.0), egui::Sense::hover());
+                                    if ui.is_rect_visible(dot_rect) {
+                                        ui.painter().circle_filled(
+                                            dot_rect.center(),
+                                            3.0,
+                                            pal.warn,
+                                        );
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("Not installed{size_suffix}"))
+                                            .size(11.5)
+                                            .color(pal.ink_secondary),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let btn = egui::Button::new(
+                                                RichText::new("Install")
+                                                    .font(semibold_font(12.0))
+                                                    .color(pal.bg_shell),
+                                            )
+                                            .fill(pal.accent)
+                                            .corner_radius(4)
+                                            .min_size(vec2(62.0, 22.0));
+                                            let hover = if busy_tid.is_some() || bulk_busy {
+                                                "Another tool installation is already running"
+                                            } else {
+                                                "Install this tool's isolated Pixi environment locally"
+                                            };
+                                            if ui
+                                                .add_enabled(busy_tid.is_none() && !bulk_busy, btn)
+                                                .on_hover_text(hover)
+                                                .clicked()
+                                            {
+                                                install_tool_id = Some(manifest.id.clone());
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                        });
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(10.0);
@@ -3592,6 +3705,9 @@ impl LocalBiolabApp {
 
         if close_clicked {
             self.selected_node = None;
+        }
+        if let Some(tid) = install_tool_id {
+            self.spawn_install_tool(ctx, tid);
         }
         if open_box_preview {
             self.open_docking_box_popup(ctx, node_id);
@@ -4971,6 +5087,41 @@ impl LocalBiolabApp {
     }
 
     fn draw_banner(&mut self, ui: &mut egui::Ui, pal: Palette) {
+        if let Some(upd) = self.available_update.clone() {
+            if upd.update_available {
+                egui::Frame::new()
+                    .fill(pal.accent_dim)
+                    .stroke(Stroke::new(1.0_f32, pal.accent))
+                    .corner_radius(6)
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Update available: LocalBiolab v{} (installed: v{})",
+                                    upd.latest_version, upd.current_version
+                                ))
+                                .size(12.5)
+                                .strong()
+                                .color(pal.accent_ink),
+                            );
+                            if !upd.download_url.is_empty()
+                                && ui.small_button("Download Update").clicked()
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(&upd.download_url));
+                            }
+                            if !upd.release_url.is_empty()
+                                && ui.small_button("Release Notes").clicked()
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(&upd.release_url));
+                            }
+                            if ui.small_button("Dismiss").clicked() {
+                                self.available_update = None;
+                            }
+                        });
+                    });
+            }
+        }
         if let Some((is_err, msg)) = self.banner.clone() {
             let (fill, stroke, text_col) = if is_err {
                 (pal.banner_err_bg, pal.error, pal.error)
@@ -7319,6 +7470,7 @@ mod tests {
             last_screen_size: Vec2::ZERO,
             swapchain_flush_frames: 3,
             banner: None,
+            available_update: None,
         }
     }
 
@@ -8242,5 +8394,78 @@ mod tests {
             node.run_status = Some("Running...".to_string());
         }
         run_tab(&mut app, AppTab::Workbench);
+    }
+
+    #[test]
+    fn inspector_install_strip_tessellates_when_node_uninstalled() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(ThemeMode::Dark);
+        configure_fonts(&ctx);
+        configure_visuals(&ctx, pal);
+        let mut app = test_app_with_results(pal);
+        let tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "demo-uninstalled",
+                "name": "Demo Tool",
+                "version": "1.0",
+                "category": "sequence-qc",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": { "inputs": [], "outputs": [] },
+                "parameters": [],
+                "backends": {
+                    "local": {
+                        "requirements": {
+                            "cpu_cores": { "min": 1, "recommended": 2, "supports_multithreading": true },
+                            "ram_gb": { "min": 1.0, "recommended": 2.0 },
+                            "gpu": { "mode": "none", "vram_gb": 0.0 },
+                            "env_size_mb": 420.0,
+                            "db_size_gb": 0.0
+                        }
+                    }
+                },
+                "license": "MIT"
+            },
+            "installed": false,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+        let nid = app.snarl.insert_node(
+            egui::pos2(100.0, 100.0),
+            BioNode {
+                id: "node_uninstalled".to_string(),
+                tool,
+                mode: "local".to_string(),
+                cpu_cores: 2,
+                pause_after: false,
+                parameters: serde_json::Map::new(),
+                static_inputs: BTreeMap::new(),
+                run_status: None,
+            },
+        );
+        app.selected_node = Some(nid);
+
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(1360.0, 860.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                app.draw_inspector_panel(ctx, pal);
+            },
+        );
+        let clipped = ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(!clipped.is_empty());
+        for prim in clipped {
+            if let egui::epaint::Primitive::Mesh(mesh) = prim.primitive {
+                for v in mesh.vertices {
+                    assert!(v.pos.x.is_finite() && v.pos.y.is_finite());
+                }
+            }
+        }
     }
 }

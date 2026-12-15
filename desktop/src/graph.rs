@@ -1500,10 +1500,9 @@ impl<'a> BioViewer<'a> {
         }
         tiered_wires.sort_by_key(|&(tier, idx, _, _, _)| (tier, idx));
 
-        let mut hovered_cut_badge: Option<(OutPinId, InPinId, Pos2, Color32)> = None;
         let mut shapes = Vec::with_capacity(tiered_wires.len() * 4 + 8);
         for &(_tier, idx, is_hovered, is_selected, is_running) in &tiered_wires {
-            let (out_pin, in_pin, color, pts) = &cap.routed_wires[idx];
+            let (_out_pin, _in_pin, color, pts) = &cap.routed_wires[idx];
             let (alpha, width, halo): (u8, f32, Option<(f32, u8)>) = if is_hovered {
                 (
                     255,
@@ -1556,9 +1555,6 @@ impl<'a> BioViewer<'a> {
                         Stroke::new(chev_w, core_color),
                     ));
                 }
-                if is_hovered {
-                    hovered_cut_badge = Some((*out_pin, *in_pin, mid_pos, *color));
-                }
             }
         }
 
@@ -1568,43 +1564,14 @@ impl<'a> BioViewer<'a> {
 
         let fg_painter = ctx.layer_painter(LayerId::new(Order::Foreground, self.snarl_id.with("wire_fg")));
 
-        // Hovered wire cut badge (x) + port-to-port tooltip pill
+        // Hovered wire port-to-port tooltip pill + right-click disconnect
         let mut disconnect_target: Option<(OutPinId, InPinId)> = None;
-        if let Some((out_pin, in_pin, mid_graph, wire_col)) = hovered_cut_badge {
-            let mid_screen = to_global * mid_graph;
-            let badge_r = 10.0;
-            let ptr_screen = ctx.input(|i| i.pointer.latest_pos());
-            let near_badge = ptr_screen.map_or(false, |p| p.distance(mid_screen) <= badge_r + 4.0);
-            let badge_fill = if near_badge {
-                self.palette.error
-            } else {
-                self.palette.bg_panel
-            };
-            let badge_stroke_col = if near_badge { Color32::WHITE } else { wire_col };
-            fg_painter.circle(
-                mid_screen,
-                badge_r,
-                badge_fill,
-                Stroke::new(1.5_f32, badge_stroke_col),
-            );
-            let x_col = if near_badge { Color32::WHITE } else { self.palette.ink };
-            let r_x = 3.8;
-            fg_painter.line_segment(
-                [mid_screen - vec2(r_x, r_x), mid_screen + vec2(r_x, r_x)],
-                Stroke::new(1.6_f32, x_col),
-            );
-            fg_painter.line_segment(
-                [mid_screen + vec2(r_x, -r_x), mid_screen + vec2(-r_x, r_x)],
-                Stroke::new(1.6_f32, x_col),
-            );
-
-            if near_badge && ctx.input(|i| i.pointer.primary_clicked()) {
-                disconnect_target = Some((out_pin, in_pin));
-            }
+        if let Some((out_pin, in_pin)) = hovered_wire {
             if ctx.input(|i| i.pointer.secondary_clicked()) {
                 disconnect_target = Some((out_pin, in_pin));
             }
 
+            let ptr_screen = ctx.input(|i| i.pointer.latest_pos());
             if let (Some(src), Some(dst), Some(ptr_s)) =
                 (snarl.get_node(out_pin.node), snarl.get_node(in_pin.node), ptr_screen)
             {
@@ -1614,7 +1581,7 @@ impl<'a> BioViewer<'a> {
                 ) {
                     let pt = resolve_output_port_type(op, &src.parameters);
                     let tip = format!(
-                        "{} -> {} ({pt})  •  Click × or Right-click to disconnect",
+                        "{} -> {} ({pt})  •  Right-click to disconnect",
                         op.label, ip.label
                     );
                     let galley = fg_painter.layout_no_wrap(

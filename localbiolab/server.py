@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+import requests
 import yaml
 
 from localbiolab import __version__
@@ -48,6 +49,84 @@ _TOOL_ACTION_RE = re.compile(r"^/api/tools/([a-z0-9][a-z0-9-]*)/(mode|install|en
 _RUN_STATUS_RE = re.compile(r"^/api/runs/([a-zA-Z0-9-]+)$")
 _RUN_ACTION_RE = re.compile(r"^/api/runs/([a-zA-Z0-9-]+)/(pause|resume|cancel)$")
 _PDB_ID_RE = re.compile(r"^[A-Za-z0-9]{4}$")
+_RELEASES_LATEST_API = "https://api.github.com/repos/vekaspersen-commits/LocalBiolab/releases/latest"
+_RELEASES_WEB_URL = "https://github.com/vekaspersen-commits/LocalBiolab/releases/latest"
+
+
+def _parse_semver(version: str) -> tuple[int, ...]:
+    """Parse a version tag like 'v1.0.1' into a comparable integer tuple."""
+    core = version.strip().lstrip("vV").split("-", 1)[0].split("+", 1)[0]
+    parts: list[int] = []
+    for part in core.split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) or (0,)
+
+
+def check_for_updates(current_version: str = __version__, timeout: float = 4.0) -> dict[str, Any]:
+    """Check GitHub Releases for a newer LocalBiolab version without raising on network failures."""
+    fallback = {
+        "current_version": current_version,
+        "latest_version": current_version,
+        "update_available": False,
+        "download_url": "",
+        "release_url": _RELEASES_WEB_URL,
+        "asset_name": "",
+        "checked": False,
+    }
+    try:
+        resp = requests.get(
+            _RELEASES_LATEST_API,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"LocalBiolab/{current_version}",
+            },
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            return fallback
+        data = resp.json()
+        if not isinstance(data, dict):
+            return fallback
+
+        tag_name = str(data.get("tag_name") or "").strip()
+        latest_version = tag_name.lstrip("vV") or current_version
+        release_url = str(data.get("html_url") or _RELEASES_WEB_URL)
+
+        assets = data.get("assets") if isinstance(data.get("assets"), list) else []
+        exe_assets = [
+            a
+            for a in assets
+            if isinstance(a, dict) and str(a.get("name") or "").lower().endswith(".exe")
+        ]
+        setup_asset = next(
+            (a for a in exe_assets if "setup" in str(a.get("name") or "").lower()),
+            exe_assets[0] if exe_assets else None,
+        )
+        asset_name = str(setup_asset.get("name") or "") if setup_asset else ""
+        download_url = (
+            str(setup_asset.get("browser_download_url") or release_url)
+            if setup_asset
+            else release_url
+        )
+
+        cur_tup = _parse_semver(current_version)
+        lat_tup = _parse_semver(latest_version)
+        width = max(len(cur_tup), len(lat_tup))
+        cur_pad = cur_tup + (0,) * (width - len(cur_tup))
+        lat_pad = lat_tup + (0,) * (width - len(lat_tup))
+
+        return {
+            "current_version": current_version,
+            "latest_version": latest_version,
+            "update_available": lat_pad > cur_pad,
+            "download_url": download_url,
+            "release_url": release_url,
+            "asset_name": asset_name,
+            "checked": True,
+        }
+    except Exception:
+        return fallback
 
 
 def _resolve_preview_structure(pdb_id: str, file_path: str) -> tuple[int, dict[str, Any]]:
@@ -304,6 +383,9 @@ def create_server(
             path = unquote(urlparse(self.path).path)
             if path == "/api/health":
                 self._send_json(HTTPStatus.OK, {"status": "ok", "version": __version__})
+                return
+            if path == "/api/updates":
+                self._send_json(HTTPStatus.OK, check_for_updates())
                 return
             if path == "/api/hardware":
                 self._send_json(HTTPStatus.OK, asdict(manager.hw))

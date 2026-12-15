@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 use crate::models::{
     AlignmentData, AppSettings, CompileResponse, HostHardware, ParsePresetResponse, Preset,
     PresetEntry, PreviewStructureResponse, RunFilePreview, RunHistoryEntry, RunJobStatus,
-    RunManifest, SerializePresetResponse, StructureData, ToolSummary, ValidateResponse,
+    RunManifest, SerializePresetResponse, StructureData, ToolSummary, UpdateCheckResponse,
+    ValidateResponse,
 };
 
 const BASE_URL: &str = "http://127.0.0.1:8765";
@@ -181,6 +182,10 @@ fn decode_response<T: DeserializeOwned>(res: Result<ureq::Response, ureq::Error>
 impl ApiClient {
     pub fn get_hardware(&self) -> Result<HostHardware, String> {
         decode_response(self.short_agent.get(&format!("{BASE_URL}/api/hardware")).call())
+    }
+
+    pub fn check_updates(&self) -> Result<UpdateCheckResponse, String> {
+        decode_response(self.short_agent.get(&format!("{BASE_URL}/api/updates")).call())
     }
 
     pub fn get_tools(&self) -> Result<Vec<ToolSummary>, String> {

@@ -354,6 +354,28 @@ class AnalyticalToolsTests(unittest.TestCase):
             self.assertFalse(bad_ckpt.exists())
             self.assertTrue(good_ckpt.exists())
 
+    def test_pathway_enrichment_clean_term_label_strips_long_go_id(self) -> None:
+        enr_path = self.registry.get("pathway-enrichment").directory / "run_enrichment.py"
+        fake_mpl = ModuleType("matplotlib")
+        fake_mpl.use = lambda *_args, **_kwargs: None  # type: ignore[attr-defined]
+        with patch.dict(
+            sys.modules,
+            {
+                "gseapy": ModuleType("gseapy"),
+                "pandas": ModuleType("pandas"),
+                "numpy": ModuleType("numpy"),
+                "matplotlib": fake_mpl,
+                "matplotlib.pyplot": ModuleType("matplotlib.pyplot"),
+            },
+        ):
+            mod = _load_mod("enr_label_mod", enr_path)
+            term = "Cellular Response To Zinc Ion And Heavy Metal Stress Signaling (GO:0071294)"
+            cleaned = mod._clean_term_label(term)
+            self.assertLessEqual(len(cleaned), 56)
+            self.assertNotIn("GO:0071294", cleaned)
+            short_term = "Cellular Response To Zinc Ion (GO:0071294)"
+            self.assertEqual(mod._clean_term_label(short_term), short_term)
+
 
 if __name__ == "__main__":
     unittest.main()

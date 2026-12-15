@@ -211,6 +211,19 @@ pub struct CompileResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct UpdateCheckResponse {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub download_url: String,
+    pub release_url: String,
+    #[allow(dead_code)]
+    pub asset_name: String,
+    #[allow(dead_code)]
+    pub checked: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct ParsePresetResponse {
     pub preset: Preset,
 }

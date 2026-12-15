@@ -114,6 +114,7 @@ struct LauncherApp {
     installing_tools: bool,
     setup_rx: Option<Receiver<SetupEvent>>,
     launch_rx: Option<Receiver<LaunchMsg>>,
+    close_on_next_frame: bool,
 }
 
 impl LauncherApp {
@@ -171,10 +172,16 @@ impl LauncherApp {
             installing_tools: false,
             setup_rx: None,
             launch_rx: None,
+            close_on_next_frame: false,
         };
 
         if !force_setup && state == SetupState::Ready && !pending_preinstall {
-            app.start_desktop_launch();
+            if single_instance::desktop_already_running() {
+                single_instance::focus_existing_windows();
+                app.close_on_next_frame = true;
+            } else {
+                app.start_desktop_launch();
+            }
         }
         app
     }
@@ -233,6 +240,11 @@ impl LauncherApp {
 
     fn start_desktop_launch(&mut self) {
         if self.launching {
+            return;
+        }
+        if single_instance::desktop_already_running() {
+            single_instance::focus_existing_windows();
+            self.close_on_next_frame = true;
             return;
         }
         self.launching = true;
@@ -333,7 +345,15 @@ impl LauncherApp {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.close_on_next_frame {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         self.poll_channels(ctx);
+        if self.close_on_next_frame {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_SHELL).inner_margin(24.0))
@@ -666,7 +686,123 @@ impl eframe::App for LauncherApp {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod single_instance {
+    use std::ffi::c_void;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const SW_RESTORE: i32 = 9;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(
+            lp_mutex_attributes: *const c_void,
+            b_initial_owner: i32,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        fn OpenMutexW(
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        fn GetLastError() -> u32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> *mut c_void;
+        fn ShowWindow(h_wnd: *mut c_void, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(h_wnd: *mut c_void) -> i32;
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub struct Guard(*mut c_void);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn focus_window(title: &str) -> bool {
+        let w = to_wide(title);
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), w.as_ptr());
+            if hwnd.is_null() {
+                return false;
+            }
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+            true
+        }
+    }
+
+    pub fn focus_existing_windows() {
+        if !focus_window("LocalBiolab") {
+            let _ = focus_window("LocalBiolab Setup & Launcher");
+        }
+    }
+
+    pub fn desktop_already_running() -> bool {
+        let name = to_wide("Local\\LocalBiolabDesktopSingleInstance");
+        unsafe {
+            let handle = OpenMutexW(SYNCHRONIZE, 0, name.as_ptr());
+            if handle.is_null() {
+                false
+            } else {
+                CloseHandle(handle);
+                true
+            }
+        }
+    }
+
+    pub fn acquire_or_focus() -> Option<Guard> {
+        let name = to_wide("Local\\LocalBiolabLauncherSingleInstance");
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            if handle.is_null() {
+                return Some(Guard(std::ptr::null_mut()));
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                focus_existing_windows();
+                CloseHandle(handle);
+                return None;
+            }
+            Some(Guard(handle))
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod single_instance {
+    pub struct Guard;
+
+    pub fn focus_existing_windows() {}
+
+    pub fn desktop_already_running() -> bool {
+        false
+    }
+
+    pub fn acquire_or_focus() -> Option<Guard> {
+        Some(Guard)
+    }
+}
+
 fn main() -> eframe::Result {
+    let _instance_guard = match single_instance::acquire_or_focus() {
+        Some(g) => g,
+        None => return Ok(()),
+    };
+
     let mut force_setup = false;
     let mut forwarded = Vec::new();
     for arg in std::env::args().skip(1) {

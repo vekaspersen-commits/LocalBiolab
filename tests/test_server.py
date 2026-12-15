@@ -463,6 +463,42 @@ class ServerTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_check_for_updates_detects_newer_release_and_handles_offline(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from localbiolab.server import check_for_updates
+
+        fake_resp = SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "tag_name": "v1.1.0",
+                "html_url": "https://github.com/vekaspersen-commits/LocalBiolab/releases/tag/v1.1.0",
+                "assets": [
+                    {
+                        "name": "LocalBiolab-Setup-1.1.0.exe",
+                        "browser_download_url": "https://github.com/vekaspersen-commits/LocalBiolab/releases/download/v1.1.0/LocalBiolab-Setup-1.1.0.exe",
+                    }
+                ],
+            },
+        )
+        with patch("localbiolab.server.requests.get", return_value=fake_resp):
+            res = check_for_updates(current_version="1.0.0")
+        self.assertTrue(res["checked"])
+        self.assertTrue(res["update_available"])
+        self.assertEqual(res["latest_version"], "1.1.0")
+        self.assertEqual(res["asset_name"], "LocalBiolab-Setup-1.1.0.exe")
+        self.assertIn("LocalBiolab-Setup-1.1.0.exe", res["download_url"])
+
+        with patch("localbiolab.server.requests.get", return_value=fake_resp):
+            same = check_for_updates(current_version="1.1.0")
+        self.assertTrue(same["checked"])
+        self.assertFalse(same["update_available"])
+
+        with patch("localbiolab.server.requests.get", side_effect=OSError("offline")):
+            off = check_for_updates(current_version="1.0.0")
+        self.assertFalse(off["checked"])
+        self.assertFalse(off["update_available"])
+
 
 if __name__ == "__main__":
     unittest.main()
