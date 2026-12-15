@@ -14,6 +14,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initToolCatalog();
   initLightbox();
   initCopyButtons();
+  initLatestReleaseDownload();
 });
 
 /* --------------------------------------------------------------------------
@@ -2017,4 +2018,41 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/* --------------------------------------------------------------------------
+   Latest Windows Installer Auto-Resolver
+   -------------------------------------------------------------------------- */
+async function initLatestReleaseDownload() {
+  const links = document.querySelectorAll("a[data-latest-exe]");
+  if (!links.length) return;
+
+  const apiUrl = "https://api.github.com/repos/vekaspersen-commits/LocalBiolab/releases/latest";
+  try {
+    const res = await fetch(apiUrl, {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return;
+
+    const release = await res.json();
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const exeAsset =
+      assets.find((a) => /setup.*\.exe$/i.test(a.name)) ||
+      assets.find((a) => /\.exe$/i.test(a.name));
+    if (!exeAsset || !exeAsset.browser_download_url) return;
+
+    const tag = release.tag_name || "";
+    links.forEach((link) => {
+      link.href = exeAsset.browser_download_url;
+      link.setAttribute("download", exeAsset.name);
+      link.title = tag ? `Download ${exeAsset.name} (${tag})` : `Download ${exeAsset.name}`;
+    });
+
+    const nameEl = document.getElementById("latest-exe-name");
+    if (nameEl) {
+      nameEl.textContent = exeAsset.name;
+    }
+  } catch (_) {
+    // Keep the static /releases/latest/download/ fallback href on network or rate-limit errors.
+  }
 }
