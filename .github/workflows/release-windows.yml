@@ -40,7 +40,7 @@ jobs:
         run: cargo build --release --manifest-path installer/launcher/Cargo.toml
 
       - name: Generate icon, stage payload & generate NSIS tool sections
-        shell: pwsh
+        shell: bash
         run: |
           python installer/assets/generate_icon.py
           python - <<'PY'
@@ -138,14 +138,16 @@ jobs:
           sorted_cats = sorted(by_cat.keys(), key=lambda c: (cat_rank.get(c, 999), c))
           for cat in sorted_cats:
               cat_sec = f"SecCat_{safe_id(cat)}"
+              cat_ref = "${" + cat_sec + "}"
               cat_title = nsis_escape(cat_labels.get(cat, cat), 80)
               tools = sorted(by_cat[cat], key=lambda t: t["name"].lower())
               sec_lines.append(f'    SectionGroup "{cat_title}" {cat_sec}')
               desc_lines.append(
-                  f'    !insertmacro MUI_DESCRIPTION_TEXT ${{{cat_sec}}} "Expand to select individual tools in {cat_title} ({len(tools)} local tools)."'
+                  f'    !insertmacro MUI_DESCRIPTION_TEXT {cat_ref} "Expand to select individual tools in {cat_title} ({len(tools)} local tools)."'
               )
               for t in tools:
                   t_sec = f"SecTool_{safe_id(t['id'])}"
+                  t_ref = "${" + t_sec + "}"
                   size_lbl = f"{t['env_mb']:.0f} MB" + (f" + {t['db_gb']:.0f} GB DB" if t["db_gb"] > 0 else "")
                   title = nsis_escape(f"{t['name']} ({size_lbl})", 90)
                   summary = nsis_escape(t["summary"], 210)
@@ -157,7 +159,7 @@ jobs:
                       "            FileClose $0",
                       "        SectionEnd",
                   ])
-                  desc_lines.append(f'    !insertmacro MUI_DESCRIPTION_TEXT ${{{t_sec}}} "{summary}"')
+                  desc_lines.append(f'    !insertmacro MUI_DESCRIPTION_TEXT {t_ref} "{summary}"')
               sec_lines.append("    SectionGroupEnd")
               sec_lines.append("")
 
