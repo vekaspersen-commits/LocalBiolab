@@ -53,6 +53,8 @@ Two standalone published reproductions live in [`benchmarks/`](benchmarks/): [`b
 ### Windows Installer (`LocalBiolab-Setup-1.0.0.exe`)
 Download `LocalBiolab-Setup-1.0.0.exe` from [GitHub Releases](https://github.com/vekaspersen-commits/LocalBiolab/releases) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
 
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (see [SECURITY.md](SECURITY.md)).
+
 ### Linux (From Source)
 ```bash
 # 1. Start the Python backend server
