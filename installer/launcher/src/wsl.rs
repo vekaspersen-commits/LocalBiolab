@@ -382,10 +382,29 @@ pub fn provision_localbiolab_wsl(tx: &Sender<SetupEvent>) -> Result<(), String> 
     let bootstrap_script = format!(
         r#"set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+echo "[0/4] Checking WSL2 DNS and network connectivity..."
+if ! getent ahosts archive.ubuntu.com >/dev/null 2>&1; then
+  echo "WSL2 default DNS failed; applying fallback nameservers (1.1.1.1 / 8.8.8.8 / 9.9.9.9)..."
+  cat >/etc/wsl.conf <<'EOF'
+[network]
+generateResolvConf = false
+EOF
+  rm -f /etc/resolv.conf
+  printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 9.9.9.9\n" >/etc/resolv.conf
+  chmod 0644 /etc/resolv.conf
+fi
+if ! getent ahosts archive.ubuntu.com >/dev/null 2>&1; then
+  echo "ERROR: WSL2 cannot resolve archive.ubuntu.com. Check your Windows VPN/firewall or run 'wsl --shutdown' in PowerShell and retry." >&2
+  exit 1
+fi
 echo "[1/4] Updating Ubuntu package index..."
-apt-get update -qq
+apt-get update -o Acquire::Retries=3 -o Acquire::ForceIPv4=true -qq || apt-get update -o Acquire::Retries=3 -qq
+if ! apt-cache show python3 >/dev/null 2>&1; then
+  echo "ERROR: Ubuntu package index is still empty after apt-get update. Check network/proxy/firewall access inside WSL2 and retry." >&2
+  exit 1
+fi
 echo "[2/4] Installing Python 3 and core packages..."
-apt-get install -y -qq --no-install-recommends python3 python3-yaml python3-jsonschema python3-requests ca-certificates curl tar bzip2 gzip xz-utils unzip procps
+apt-get install -y -o Acquire::Retries=3 -qq --no-install-recommends python3 python3-yaml python3-jsonschema python3-requests ca-certificates curl tar bzip2 gzip xz-utils unzip procps
 echo "[3/4] Installing Pixi package manager to /usr/local/bin..."
 mkdir -p /usr/local/bin
 curl -fsSL '{PIXI_URL}' | tar -xz -C /usr/local/bin pixi
@@ -439,7 +458,10 @@ echo "LocalBiolab WSL2 setup complete."
             if trimmed.is_empty() {
                 continue;
             }
-            if trimmed.starts_with("[1/4]") {
+            if trimmed.starts_with("[0/4]") {
+                let _ = tx.send(SetupEvent::Progress(0.54));
+                let _ = tx.send(SetupEvent::Step("Checking WSL2 DNS and network...".into()));
+            } else if trimmed.starts_with("[1/4]") {
                 let _ = tx.send(SetupEvent::Progress(0.58));
                 let _ = tx.send(SetupEvent::Step("Updating Ubuntu package index...".into()));
             } else if trimmed.starts_with("[2/4]") {
