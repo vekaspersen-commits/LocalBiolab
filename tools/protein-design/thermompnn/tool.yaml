@@ -77,8 +77,8 @@ parameters:
   - name: device
     label: Compute Device
     type: enum
-    default: "auto"
-    options: ["auto", "cuda", "cpu"]
+    default: "cuda"
+    options: ["cuda", "auto", "cpu"]
     help: Use CUDA GPU if available ('auto'/'cuda') or force CPU inference.
   - name: shannon_max_bits
     label: Shannon Entropy Lock Cutoff (<= bits)

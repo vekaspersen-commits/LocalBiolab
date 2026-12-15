@@ -17,7 +17,7 @@ import openmm.unit as unit
 
 def _select_platform(requested: str, threads: int) -> tuple[mm.Platform, dict[str, str]]:
     available = [mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())]
-    if requested == "auto":
+    if requested in ("auto", "CUDA"):
         order = ["CUDA", "OpenCL", "CPU", "Reference"]
     else:
         order = [requested, "CPU", "Reference"]
@@ -44,7 +44,7 @@ def main() -> int:
     parser.add_argument("--max-iterations", type=int, default=500)
     parser.add_argument("--md-steps", type=int, default=0)
     parser.add_argument("--temperature", type=float, default=300.0)
-    parser.add_argument("--platform", default="auto")
+    parser.add_argument("--platform", default="CUDA")
     parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args()
 

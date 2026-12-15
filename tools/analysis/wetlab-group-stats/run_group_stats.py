@@ -6,7 +6,12 @@ import argparse
 import itertools
 import json
 import math
+import sys
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import matplotlib
 matplotlib.use("Agg")
@@ -15,6 +20,8 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from scipy import stats
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 
 def _read_table(path: Path) -> pd.DataFrame:
@@ -263,10 +270,16 @@ def main() -> int:
     stats_df = pd.DataFrame(pair_records)
     stats_df.to_csv(args.stats_out, sep="\t", index=False)
 
-    # Prism-style plot
-    sns.set_theme(style="whitegrid", context="notebook")
-    fig_w = max(5.8, min(11.0, 2.2 + 1.15 * len(groups)))
-    fig, ax = plt.subplots(figsize=(fig_w, 4.8), dpi=150)
+    plot_p = Path(args.plot_out).resolve()
+    obs_tsv = plot_p.parent / "group_observations.tsv"
+    long_df[["group", "value"]].to_csv(obs_tsv, sep="\t", index=False)
+    stats_p = Path(args.stats_out).resolve()
+
+    # 300-DPI Prism-style publication plot
+    apply_publication_style(despine=True, grid_axis="y")
+    fig_w = max(6.0, min(11.0, 2.2 + 1.15 * len(groups)))
+    fig, ax = plt.subplots(figsize=(fig_w, 5.0), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=True, grid_axis="y", ax=ax)
 
     palette = sns.color_palette("Set2", n_colors=len(groups))
     if args.plot_style == "box_points":
@@ -311,13 +324,12 @@ def main() -> int:
         y="value",
         order=groups,
         color="#0F172A",
-        alpha=0.72,
-        size=5.2,
+        alpha=0.75,
+        size=5.4,
         jitter=0.14,
         ax=ax,
     )
 
-    # Add up to 4 most-significant pairwise brackets above the data
     sig_pairs = [
         (groups.index(r["group_1"]), groups.index(r["group_2"]), r["significance"], r["padj_bh"])
         for r in pair_records
@@ -343,14 +355,61 @@ def main() -> int:
 
     y_label = suggested_ylabel if (args.mode == "qpcr_ddct" and args.y_label == "Measured Value") else args.y_label
     ax.set_xlabel("")
-    ax.set_ylabel(y_label)
-    ax.set_title(args.title, fontsize=12, fontweight="bold")
+    ax.set_ylabel(y_label, fontsize=11.0, fontweight="bold")
+    ax.set_title(args.title, fontsize=12.5, fontweight="bold", pad=12)
     if len(groups) > 4:
         plt.setp(ax.get_xticklabels(), rotation=25, ha="right")
-    sns.despine(ax=ax)
-    fig.tight_layout()
-    fig.savefig(args.plot_out)
-    plt.close(fig)
+
+    grp_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Wet-Lab Group Comparison Plot."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+obs_df = pd.read_csv(HERE / "group_observations.tsv", sep="\\t")
+stats_df = pd.read_csv(HERE / {stats_p.name!r}, sep="\\t")
+groups = {groups!r}
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=({fig_w:.2f}, 5.0), dpi=300, facecolor="#FFFFFF")
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+ax.grid(axis="y", color="#E2E8F0", lw=0.65, zorder=0)
+
+colors = ["#66C2A5", "#FC8D62", "#8DA0CB", "#E78AC3", "#A6D854", "#FFD92F"]
+rng = np.random.default_rng(42)
+means = [obs_df.loc[obs_df["group"] == g, "value"].mean() for g in groups]
+sems = [obs_df.loc[obs_df["group"] == g, "value"].std(ddof=1) / max(1.0, np.sqrt((obs_df["group"] == g).sum())) for g in groups]
+x_pos = np.arange(len(groups))
+ax.bar(x_pos, means, yerr=sems, capsize=5, color=[colors[i % len(colors)] for i in range(len(groups))], edgecolor="#1E293B", linewidth=1.0, width=0.58, zorder=3)
+for i, g in enumerate(groups):
+    vals = obs_df.loc[obs_df["group"] == g, "value"].to_numpy()
+    ax.scatter(np.full_like(vals, i, dtype=float) + rng.uniform(-0.12, 0.12, len(vals)), vals, color="#0F172A", s=26, alpha=0.78, zorder=4)
+
+sig = stats_df[stats_df["significance"] != "ns"].sort_values("padj_bh").head(4)
+ymax = float(obs_df["value"].max())
+yrange = max(ymax - float(obs_df["value"].min()), abs(ymax) * 0.15, 1e-6)
+step = yrange * 0.11
+top_y = ymax + step * 0.6
+for k, (_, r) in enumerate(sig.iterrows()):
+    i1, i2 = groups.index(r["group_1"]), groups.index(r["group_2"])
+    y = top_y + k * step
+    h = step * 0.28
+    ax.plot([i1, i1, i2, i2], [y, y + h, y + h, y], lw=1.2, c="#1E293B")
+    ax.text((i1 + i2) / 2.0, y + h + step * 0.05, str(r["significance"]), ha="center", va="bottom", fontsize=10, fontweight="bold")
+if len(sig):
+    ax.set_ylim(top=top_y + (len(sig) + 0.6) * step)
+
+ax.set_xticks(x_pos)
+ax.set_xticklabels(groups)
+ax.set_ylabel({y_label!r}, fontsize=11.0, fontweight="bold")
+ax.set_title({args.title!r}, fontsize=12.5, fontweight="bold", pad=12)
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=grp_script, close=True)
 
     summary = {
         "analysis_mode": args.mode,

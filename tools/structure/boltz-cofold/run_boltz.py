@@ -3,34 +3,55 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
-import yaml
-from Bio import SeqIO
-from Bio.PDB import MMCIFParser, PDBIO
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.fasta_select import parse_fasta_records, select_design_fasta_records
+
+
+def _purge_corrupted_boltz_checkpoints(cache_dir: Path | None = None) -> list[Path]:
+    """Delete truncated or non-zip Boltz .ckpt files so Boltz can re-download them cleanly."""
+    root = cache_dir if cache_dir is not None else Path(os.environ.get("BOLTZ_CACHE") or (Path.home() / ".boltz"))
+    removed: list[Path] = []
+    if not root.is_dir():
+        return removed
+    for ckpt in sorted(root.glob("*.ckpt")):
+        if not zipfile.is_zipfile(ckpt):
+            print(
+                f"[boltz-cofold] Removing incomplete/corrupted checkpoint {ckpt.name} "
+                "so Boltz can re-download it cleanly.",
+                file=sys.stderr,
+            )
+            ckpt.unlink(missing_ok=True)
+            removed.append(ckpt)
+    return removed
 
 
 def _build_boltz_yaml(
     fasta_path: Path,
     ligand_smiles: str,
     predict_affinity: bool,
-) -> tuple[dict, int]:
-    records = list(SeqIO.parse(str(fasta_path), "fasta"))
-    if not records:
+    multi_record_mode: str = "auto",
+) -> tuple[dict, int, dict[str, object]]:
+    raw_records = parse_fasta_records(fasta_path.read_text(encoding="utf-8", errors="replace"))
+    if not raw_records:
         raise ValueError(f"No protein FASTA sequences found in {fasta_path}")
+    records, selected_single = select_design_fasta_records(raw_records, mode=multi_record_mode)
 
     chain_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     sequences: list[dict] = []
-    for idx, rec in enumerate(records[:24]):
-        seq = "".join(c for c in str(rec.seq).upper() if c.isalpha())
-        if not seq:
-            continue
+    for idx, (_hdr, seq) in enumerate(records[:24]):
         sequences.append({"protein": {"id": chain_letters[idx], "sequence": seq}})
 
     if not sequences:
@@ -43,15 +64,30 @@ def _build_boltz_yaml(
         sequences.append({"ligand": {"id": lig_id, "smiles": smiles}})
         if predict_affinity:
             spec["properties"] = [{"affinity": {"binder": lig_id}}]
-    return spec, len(sequences)
+    meta: dict[str, object] = {
+        "input_record_count": len(raw_records),
+        "multi_record_mode": multi_record_mode,
+        "selected_single_design": selected_single,
+        "selected_sequence_id": records[0][0] if records else "",
+    }
+    return spec, len(sequences), meta
 
 
 def _cif_to_pdb(cif_path: Path, pdb_out: Path) -> None:
+    from Bio.PDB import MMCIFParser, PDBIO
+
     parser = MMCIFParser(QUIET=True)
     structure = parser.get_structure("boltz", str(cif_path))
     io = PDBIO()
     io.set_structure(structure)
     io.save(str(pdb_out))
+
+
+def _run_to_logfile(cmd: list[str], env: dict[str, str], log_path: Path) -> tuple[int, str]:
+    with log_path.open("w", encoding="utf-8", errors="replace") as log_fh:
+        proc = subprocess.run(cmd, env=env, stdout=log_fh, stderr=subprocess.STDOUT)
+    text = log_path.read_text(encoding="utf-8", errors="ignore") if log_path.is_file() else ""
+    return proc.returncode, text
 
 
 def main() -> int:
@@ -65,18 +101,34 @@ def main() -> int:
     parser.add_argument("--use-msa-server", default="true")
     parser.add_argument("--diffusion-samples", type=int, default=1)
     parser.add_argument("--recycling-steps", type=int, default=3)
-    parser.add_argument("--compute-device", default="auto", choices=["auto", "gpu", "cpu"])
+    parser.add_argument("--compute-device", default="gpu", choices=["gpu", "auto", "cpu"])
+    parser.add_argument(
+        "--multi-record-mode",
+        choices=["auto", "top_design", "multimer"],
+        default="auto",
+    )
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
+
+    import yaml
 
     fasta_path = Path(args.fasta).resolve()
     predict_aff = str(args.predict_affinity).strip().lower() in ("1", "true", "yes")
     use_msa = str(args.use_msa_server).strip().lower() in ("1", "true", "yes")
 
-    spec, num_entities = _build_boltz_yaml(fasta_path, args.ligand_smiles, predict_aff)
+    spec, num_entities, sel_meta = _build_boltz_yaml(
+        fasta_path, args.ligand_smiles, predict_aff, multi_record_mode=args.multi_record_mode
+    )
+    if sel_meta["selected_single_design"]:
+        print(
+            f"[boltz-cofold] Multi-design FASTA detected ({sel_meta['input_record_count']} records); "
+            f"co-folding top candidate: {str(sel_meta['selected_sequence_id'])[:80]}",
+            file=sys.stderr,
+        )
 
     env = dict(os.environ)
     env["OMP_NUM_THREADS"] = str(max(1, args.threads))
+    _purge_corrupted_boltz_checkpoints()
 
     with tempfile.TemporaryDirectory(prefix="boltz_") as tmp:
         work = Path(tmp)
@@ -84,6 +136,7 @@ def main() -> int:
         yaml_path.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
         out_dir = work / "out"
         out_dir.mkdir()
+        log_path = work / "boltz.log"
 
         def _make_cmd(accel: str) -> list[str]:
             cmd = [
@@ -105,30 +158,36 @@ def main() -> int:
             ]
             if use_msa:
                 cmd.append("--use_msa_server")
+            if accel == "cpu" or importlib.util.find_spec("cuequivariance_torch") is None:
+                cmd.append("--no_kernels")
             return cmd
 
         if args.compute_device == "cpu":
             accel = "cpu"
-            res = subprocess.run(_make_cmd("cpu"), env=env, capture_output=True, text=True)
+            rc, log_text = _run_to_logfile(_make_cmd("cpu"), env, log_path)
         else:
             accel = "gpu"
-            res = subprocess.run(_make_cmd("gpu"), env=env, capture_output=True, text=True)
-            if res.returncode != 0 and args.compute_device == "auto":
+            rc, log_text = _run_to_logfile(_make_cmd("gpu"), env, log_path)
+            if rc != 0 and args.compute_device in ("gpu", "auto"):
+                print("[boltz-cofold] GPU/CUDA execution failed; falling back to CPU.", file=sys.stderr)
                 accel = "cpu (fallback)"
-                res_cpu = subprocess.run(_make_cmd("cpu"), env=env, capture_output=True, text=True)
-                if res_cpu.returncode == 0:
-                    res = res_cpu
+                rc_cpu, log_cpu = _run_to_logfile(_make_cmd("cpu"), env, log_path)
+                if rc_cpu == 0:
+                    rc, log_text = rc_cpu, log_cpu
                 else:
                     raise RuntimeError(
-                        f"Boltz failed on both GPU and CPU.\nGPU STDERR:\n{res.stderr}\nCPU STDERR:\n{res_cpu.stderr}"
+                        "Boltz failed on both GPU and CPU.\n"
+                        f"GPU LOG:\n{log_text[-2000:]}\nCPU LOG:\n{log_cpu[-2000:]}"
                     )
 
-        if res.returncode != 0:
-            raise RuntimeError(f"Boltz failed (exit {res.returncode}):\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+        if rc != 0:
+            raise RuntimeError(f"Boltz failed (exit {rc}):\n{log_text[-2000:]}")
 
         cifs = sorted(out_dir.glob("**/predictions/**/*_model_0.cif")) or sorted(out_dir.glob("**/*.cif"))
         if not cifs:
-            raise RuntimeError("Boltz completed without producing a .cif model.")
+            raise RuntimeError(
+                f"Boltz completed without producing a .cif model.\nLOG:\n{log_text[-2000:]}"
+            )
 
         cif_out = Path(args.cif_out).resolve()
         pdb_out = Path(args.pdb_out).resolve()
@@ -146,6 +205,9 @@ def main() -> int:
 
         report = {
             "entities_cofolded": num_entities,
+            "input_record_count": sel_meta["input_record_count"],
+            "multi_record_mode": args.multi_record_mode,
+            "selected_sequence_id": sel_meta["selected_sequence_id"],
             "has_ligand": bool(args.ligand_smiles.strip()),
             "accelerator": accel,
             "confidence": conf_data,

@@ -6,12 +6,12 @@ To verify that LocalBiolab's pipelines reproduce real published science rather t
 
 ## Benchmark 1: Trypsin–BPTI Complex Affinity & Interface QC (`2PTC`)
 
-- **Preset:** [`presets/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml`](presets/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml)
+- **Preset:** [`benchmarks/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml`](benchmarks/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml)
 - **System:** Bovine $\beta$-trypsin bound to Bovine Pancreatic Trypsin Inhibitor (BPTI, PDB `2PTC`, chains `E` & `I`).
 - **Literature Reference:**
   - Kastritis et al., *Protein Science* 20(3):482–491 (2011) — Protein–Protein Binding Affinity Benchmark ($K_d \approx 6.0 \times 10^{-14}\text{ M}$, experimental $\Delta G \approx -18.16\text{ kcal/mol}$).
   - Vangone & Bonvin, *eLife* 4:e07454 (2015) — PRODIGY contact-based binding affinity predictor (published PRODIGY value on `2PTC`: $\Delta G \approx -12.27\text{ kcal/mol}$).
-- **Workflow Executed:** `rcsb-pdb-fetch` (`2PTC`) → `pdbfixer-prep` (chains `E,I`, pH 7.0) → `prodigy-affinity` (25 °C, 5.5 Å cutoff) + `freesasa-sasa` + `dssp-secstruct` + `ramachandran-qc` + `protein-props` / `protein-solubility` / `protein-topology`.
+- **Workflow Executed:** `rcsb-pdb-fetch` (`2PTC`) → `pdbfixer-prep` (chains `E,I`, pH 7.0) → `prodigy-affinity` (25 °C, 5.5 Å cutoff) + `freesasa-sasa` + `dssp-secstruct` + `ramachandran-qc` + `protein-props`.
 
 ### Observed vs. Published Results
 
@@ -28,14 +28,14 @@ To verify that LocalBiolab's pipelines reproduce real published science rather t
 ```bash
 python3 -m localbiolab.cli run \
   --run-dir runs/benchmarks/2ptc_trypsin_bpti \
-  presets/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml
+  benchmarks/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml
 ```
 
 ---
 
 ## Benchmark 2: Airway Smooth Muscle Dexamethasone RNA-Seq (`GSE52778`)
 
-- **Preset:** [`presets/benchmark-airway-deseq2-volcano.localbiolab.yaml`](presets/benchmark-airway-deseq2-volcano.localbiolab.yaml)
+- **Preset:** [`benchmarks/benchmark-airway-deseq2-volcano.localbiolab.yaml`](benchmarks/benchmark-airway-deseq2-volcano.localbiolab.yaml)
 - **Input Data:** [`presets/sample_data/airway_himes2014_fpkm.tsv`](presets/sample_data/airway_himes2014_fpkm.tsv) — 600 expressed human genes across 4 primary donor cell lines (`LL01`, `LL05`, `LL09`, `LL13` untreated vs. `LL02`, `LL06`, `LL10`, `LL14` treated with $1\ \mu\text{M}$ dexamethasone for 18 h), extracted directly from NCBI GEO [`GSE52778_All_Sample_FPKM_Matrix.txt.gz`](https://ftp.ncbi.nlm.nih.gov/geo/series/GSE52nnn/GSE52778/suppl/).
 - **Literature Reference:**
   - Himes BE et al., *"RNA-Seq Transcriptome Profiling Identifies CRISPLD2 as a Glucocorticoid Responsive Gene that Modulates Cytokine Function in Airway Smooth Muscle Cells"*, *PLoS ONE* 9(6):e99625 (2014).
@@ -76,5 +76,5 @@ python3 -m localbiolab.cli run \
 ```bash
 python3 -m localbiolab.cli run \
   --run-dir runs/benchmarks/airway_himes2014 \
-  presets/benchmark-airway-deseq2-volcano.localbiolab.yaml
+  benchmarks/benchmark-airway-deseq2-volcano.localbiolab.yaml
 ```

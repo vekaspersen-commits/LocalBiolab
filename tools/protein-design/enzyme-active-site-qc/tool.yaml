@@ -1,0 +1,107 @@
+schema_version: "1.0"
+id: enzyme-active-site-qc
+name: Enzyme Active-Site & Theozyme Geometry QC
+version: "1.0.0"
+category: protein-design
+description:
+  summary: Evaluates catalytic pocket geometry, sidechain-to-substrate heavy-atom distances, hydrogen-bond donor/acceptor alignment, steric clashes, and active-site packing density for native or de novo designed enzymes.
+  when_to_use: Use after RFdiffusion-AA, LigandMPNN, Boltz-2, or docking to verify that catalytic triad/dyad residues stay within catalytic reach of the substrate without atomic clashes.
+  citation: "Siegel et al., Science 2010 (Theozyme Geometry); Yeh et al., Nature 2023 (De Novo Enzyme QC)"
+  docs_url: "https://en.wikipedia.org/wiki/Theozyme"
+ports:
+  inputs:
+    - name: complex_structure
+      label: Enzyme Complex or Protein Structure (PDB/CIF)
+      type: structure.any
+      cardinality: single
+      required: true
+    - name: ligand_structure
+      label: Separate Ligand Conformer (Optional SDF/MOL2/PDBQT)
+      type: ligand.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: geometry_table
+      label: Catalytic Geometry & Packing QC (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: catalytic_geometry_qc.tsv
+    - name: geometry_plot
+      label: Catalytic Distance & Burial Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: catalytic_geometry_plot.png
+    - name: summary_report
+      label: Active-Site QC Verdict (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: active_site_qc_summary.json
+parameters:
+  - name: catalytic_residues
+    label: Catalytic Residues (e.g. A:57,A:102,A:195)
+    type: string
+    default: ""
+    help: Optional comma-separated chain:resnum list to audit explicitly. Leave blank to auto-detect pocket residues within shell_radius_a of the bound ligand.
+  - name: shell_radius_a
+    label: Pocket Shell Radius (A)
+    type: number
+    default: 5.0
+    min: 3.0
+    max: 10.0
+    help: Maximum heavy-atom distance from ligand used to auto-detect first-shell active-site residues when catalytic_residues is blank.
+  - name: clash_cutoff_a
+    label: Steric Clash Cutoff (A)
+    type: number
+    default: 2.2
+    min: 1.5
+    max: 3.0
+    help: Inter-atomic distance below which protein-ligand heavy atoms are flagged as steric clashes.
+  - name: ideal_hbond_max_a
+    label: Catalytic H-Bond Max Distance (A)
+    type: number
+    default: 3.5
+    min: 2.5
+    max: 4.5
+    help: Maximum polar heteroatom distance (N/O/S) considered compatible with catalytic hydrogen bonding or nucleophilic attack.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/check_active_site.py"
+      - "--complex"
+      - "{inputs.complex_structure}"
+      - "--ligand={inputs.ligand_structure}"
+      - "--table-out"
+      - "{outputs.geometry_table}"
+      - "--plot-out"
+      - "{outputs.geometry_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--catalytic-residues={params.catalytic_residues}"
+      - "--shell-radius={params.shell_radius_a}"
+      - "--clash-cutoff={params.clash_cutoff_a}"
+      - "--hbond-max={params.ideal_hbond_max_a}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 160
+      db_size_gb: 0
+license: MIT

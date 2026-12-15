@@ -1,0 +1,97 @@
+schema_version: "1.0"
+id: antibody-hlt-prep
+name: Antibody HLT Framework Prep
+version: "1.0.0"
+category: protein-design
+description:
+  summary: Converts any antibody or nanobody PDB structure into an RFantibody-compatible HLT-formatted framework PDB annotated with H1-H3 and L1-L3 CDR loop REMARK labels.
+  when_to_use: Use before RFantibody De Novo Antibody Designer when supplying your own experimental or predicted antibody/nanobody framework instead of the built-in template.
+  citation: "Bennett et al., Nature 2025 (RFantibody HLT convention); Prihoda et al., mAbs 2022 (AbNumber/ANARCI)"
+  docs_url: "https://github.com/RosettaCommons/RFantibody"
+ports:
+  inputs:
+    - name: antibody_pdb
+      label: Input Antibody / Nanobody PDB
+      type: structure.pdb
+      cardinality: single
+      required: true
+  outputs:
+    - name: hlt_framework_pdb
+      label: RFantibody HLT Framework PDB
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: hlt_framework.pdb
+    - name: cdr_table
+      label: Annotated CDR Loop Coordinates (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: hlt_cdr_annotations.tsv
+    - name: summary_report
+      label: HLT Prep Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: hlt_prep_summary.json
+parameters:
+  - name: heavy_chain
+    label: Heavy Chain ID (or auto)
+    type: string
+    default: "auto"
+    help: Chain identifier of the VH/VHH heavy chain in the input PDB (auto detects the heavy chain via ANARCI/AbNumber).
+  - name: light_chain
+    label: Light Chain ID (or auto / none)
+    type: string
+    default: "auto"
+    help: Chain identifier of the VL light chain in the input PDB (auto detects if present; set 'none' for VHH nanobody).
+  - name: target_chain
+    label: Optional Target Chain ID (or none)
+    type: string
+    default: "none"
+    help: Optional antigen chain in the input PDB to carry through as chain 'T'.
+  - name: scheme
+    label: Numbering Scheme for CDRs
+    type: enum
+    default: "chothia"
+    options: ["chothia", "imgt", "kabat"]
+    help: Standard CDR boundary convention used to tag REMARK PDBinfo-LABEL residues (Chothia is standard for RFantibody).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        abnumber: ">=0.4"
+        biopython: ">=1.84"
+        hmmer: ">=3.3"
+    command:
+      - "python"
+      - "{tool_dir}/prep_hlt.py"
+      - "--pdb"
+      - "{inputs.antibody_pdb}"
+      - "--hlt-out"
+      - "{outputs.hlt_framework_pdb}"
+      - "--table-out"
+      - "{outputs.cdr_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--heavy-chain={params.heavy_chain}"
+      - "--light-chain={params.light_chain}"
+      - "--target-chain={params.target_chain}"
+      - "--scheme={params.scheme}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: MIT

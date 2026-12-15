@@ -71,9 +71,9 @@ parameters:
   - name: platform
     label: Compute Platform
     type: enum
-    default: "auto"
-    options: ["auto", "CPU", "CUDA", "OpenCL"]
-    help: Hardware backend for OpenMM ('auto' uses CUDA/OpenCL if available and falls back to multi-threaded CPU).
+    default: "CUDA"
+    options: ["CUDA", "OpenCL", "auto", "CPU"]
+    help: "Hardware backend for OpenMM (defaults to CUDA GPU, automatically falling back to OpenCL or multi-threaded CPU if CUDA is unavailable)."
 backends:
   local:
     env:
@@ -82,6 +82,8 @@ backends:
       dependencies:
         python: "3.12.*"
         openmm: ">=8.1"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
     command:
       - "python"
       - "{tool_dir}/relax.py"

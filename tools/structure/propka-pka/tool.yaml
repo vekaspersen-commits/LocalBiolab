@@ -1,0 +1,88 @@
+schema_version: "1.0"
+id: propka-pka
+name: PROPKA3 Enzyme pKa & Protonation Predictor
+version: "3.5.1"
+category: structure
+description:
+  summary: Predicts empirical per-residue pKa values, buried fractions, and catalytic pKa shifts for ionizable residues (Asp, Glu, His, Cys, Tyr, Lys, Arg) using PROPKA3, recommending protonation states at your target assay pH.
+  when_to_use: Use before enzyme docking, active-site analysis, or GROMACS MD to identify anomalously shifted catalytic residues and assign His (HID/HIE/HIP), Asp (ASH/ASP), and Glu (GLH/GLU) states at reaction pH.
+  citation: "Olsson et al., J. Chem. Theory Comput. 2011 (PROPKA3)"
+  docs_url: "https://github.com/jensengroup/propka"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Protein Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+  outputs:
+    - name: pka_table
+      label: Ionizable Residue pKa & Protonation Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: propka_pka.tsv
+    - name: pka_plot
+      label: Active-Site & Residue pKa Shift Profile (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: propka_shifts.png
+    - name: summary_report
+      label: PROPKA Protonation Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: propka_summary.json
+parameters:
+  - name: target_ph
+    label: Target Assay / Simulation pH
+    type: number
+    default: 7.0
+    min: 1.0
+    max: 14.0
+    help: Reaction or buffer pH used to recommend protonated vs. deprotonated sidechain states (e.g. His -> HIP vs HID/HIE).
+  - name: shift_alert_units
+    label: Catalytic pKa Shift Alert Cutoff (|dpKa|)
+    type: number
+    default: 1.5
+    min: 0.5
+    max: 5.0
+    help: Residues whose predicted pKa shifts by at least this many pH units from solution model pKa are flagged as perturbed catalytic candidates.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        propka: ">=3.5"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/run_propka.py"
+      - "--pdb"
+      - "{inputs.structure}"
+      - "--table-out"
+      - "{outputs.pka_table}"
+      - "--plot-out"
+      - "{outputs.pka_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--target-ph={params.target_ph}"
+      - "--shift-cutoff={params.shift_alert_units}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 185
+      db_size_gb: 0
+license: LGPL-2.1-only

@@ -11,10 +11,16 @@ import re
 import sys
 from pathlib import Path
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Wedge
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 _MOTIFS = [
     ("T7_promoter", "promoter", "TAATACGACTCACTATAGGG"),
@@ -184,6 +190,69 @@ def _format_genbank(name: str, seq: str, features: list[dict[str, object]]) -> s
     return "\n".join(lines) + "\n"
 
 
+def _place_plasmid_labels(
+    raw_items: list[tuple[float, str, str]],
+    cuts: list[tuple[str, int]],
+    seq_len: int,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Compute collision-free inner feature label boxes and fanned outer restriction cut ticks."""
+    inner: list[dict[str, object]] = []
+    for mid_rad, label, color in raw_items:
+        inner.append({
+            "rx": 0.80 * math.cos(mid_rad),
+            "ry": 0.80 * math.sin(mid_rad),
+            "x": 0.56 * math.cos(mid_rad),
+            "y": 0.56 * math.sin(mid_rad),
+            "label": label,
+            "color": color,
+        })
+
+    for _ in range(90):
+        for i in range(len(inner)):
+            xi, yi = float(inner[i]["x"]), float(inner[i]["y"])
+            for j in range(i + 1, len(inner)):
+                xj, yj = float(inner[j]["x"]), float(inner[j]["y"])
+                dx, dy = xi - xj, yi - yj
+                if abs(dx) < 0.48 and abs(dy) < 0.17:
+                    sign_y = 1.0 if dy >= 0 else -1.0
+                    sign_x = 1.0 if dx >= 0 else -1.0
+                    push_y = (0.17 - abs(dy)) * 0.35
+                    push_x = (0.48 - abs(dx)) * 0.12
+                    yi += sign_y * push_y
+                    yj -= sign_y * push_y
+                    xi += sign_x * push_x
+                    xj -= sign_x * push_x
+                    inner[j]["x"], inner[j]["y"] = xj, yj
+            # Keep clear of center title/size block
+            if abs(xi) < 0.60 and abs(yi) < 0.22:
+                yi = 0.23 if yi >= 0 else -0.23
+            r_now = math.hypot(xi, yi)
+            if r_now > 0.70:
+                scale = 0.70 / r_now
+                xi, yi = xi * scale, yi * scale
+            inner[i]["x"], inner[i]["y"] = xi, yi
+
+    sorted_cuts = sorted(cuts[:24], key=lambda c: c[1])
+    raw_degs = [90.0 - 360.0 * ((pos - 1) / seq_len) for _, pos in sorted_cuts]
+    adj_degs = list(raw_degs)
+    min_gap = 14.0
+    for _ in range(12):
+        for k in range(1, len(adj_degs)):
+            if adj_degs[k - 1] - adj_degs[k] < min_gap:
+                shift = 0.5 * (min_gap - (adj_degs[k - 1] - adj_degs[k]))
+                adj_degs[k - 1] += shift
+                adj_degs[k] -= shift
+
+    outer: list[dict[str, object]] = []
+    for (enz, pos), raw_d, adj_d in zip(sorted_cuts, raw_degs, adj_degs):
+        outer.append({
+            "raw_rad": math.radians(raw_d),
+            "adj_rad": math.radians(adj_d),
+            "text": f"{enz} ({pos})",
+        })
+    return inner, outer
+
+
 def _draw_map(
     title: str,
     seq_len: int,
@@ -191,71 +260,154 @@ def _draw_map(
     cuts: list[tuple[str, int]],
     png_out: Path,
 ) -> None:
-    fig, ax = plt.subplots(figsize=(8, 8), dpi=180)
-    fig.patch.set_facecolor("#0F172A")
-    ax.set_facecolor("#0F172A")
-    ax.set_xlim(-1.45, 1.45)
-    ax.set_ylim(-1.45, 1.45)
+    apply_publication_style(despine=False, grid_axis=None)
+    fig, ax = plt.subplots(figsize=(8.6, 8.6), dpi=300, facecolor="#FFFFFF")
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
+    ax.set_xlim(-1.62, 1.62)
+    ax.set_ylim(-1.62, 1.62)
     ax.set_aspect("equal")
     ax.axis("off")
 
-    # Backbone circle
     theta = [2 * math.pi * k / 360.0 for k in range(361)]
-    ax.plot([0.85 * math.cos(t) for t in theta], [0.85 * math.sin(t) for t in theta], color="#64748B", lw=3.0, zorder=1)
+    ax.plot([0.85 * math.cos(t) for t in theta], [0.85 * math.sin(t) for t in theta], color="#334155", lw=2.6, zorder=1)
+    ax.plot([0.83 * math.cos(t) for t in theta], [0.83 * math.sin(t) for t in theta], color="#94A3B8", lw=0.9, zorder=1)
 
-    # Feature arcs (0 deg at 12 o'clock, clockwise)
-    for idx, feat in enumerate(features):
+    raw_labels: list[tuple[float, str, str]] = []
+    for feat in features:
         s_bp = int(feat["start"])
         e_bp = int(feat["end"])
         ang1 = 90.0 - 360.0 * (e_bp / seq_len)
         ang2 = 90.0 - 360.0 * ((s_bp - 1) / seq_len)
-        if abs(ang2 - ang1) < 1.2:
-            ang1 = ang2 - 1.2
-        r_outer = 0.93 if feat["strand"] == "+" else 0.83
-        width = 0.08
-        color = _KIND_COLORS.get(str(feat["kind"]), "#94A3B8")
-        wedge = Wedge((0, 0), r_outer, ang1, ang2, width=width, facecolor=color, edgecolor="#0F172A", lw=1.0, zorder=3)
-        ax.add_patch(wedge)
+        if abs(ang2 - ang1) < 1.4:
+            ang1 = ang2 - 1.4
+        r_outer = 0.92 if feat["strand"] == "+" else 0.82
+        color = _KIND_COLORS.get(str(feat["kind"]), "#64748B")
+        ax.add_patch(Wedge((0, 0), r_outer, ang1, ang2, width=0.08, facecolor=color, edgecolor="#111827", lw=0.85, zorder=3))
+        raw_labels.append((math.radians(0.5 * (ang1 + ang2)), str(feat["label"])[:20], color))
 
-        mid_rad = math.radians(0.5 * (ang1 + ang2))
-        r_lbl = 0.62 if (idx % 2 == 0) else 0.50
+    inner_boxes, outer_ticks = _place_plasmid_labels(raw_labels, cuts, seq_len)
+    for item in inner_boxes:
+        ax.plot([item["rx"], item["x"]], [item["ry"], item["y"]], color="#94A3B8", lw=0.75, zorder=2)
         ax.text(
-            r_lbl * math.cos(mid_rad),
-            r_lbl * math.sin(mid_rad),
-            str(feat["label"])[:20],
-            color="#E2E8F0",
-            fontsize=8,
+            item["x"],
+            item["y"],
+            item["label"],
+            color="#0F172A",
+            fontsize=8.0,
+            fontweight="semibold",
             ha="center",
             va="center",
-            bbox=dict(boxstyle="round,pad=0.18", facecolor="#1E293B", edgecolor=color, lw=0.8),
+            bbox=dict(boxstyle="round,pad=0.20", facecolor="#F8FAFC", edgecolor=item["color"], lw=1.0),
             zorder=5,
         )
 
-    # Restriction enzyme ticks
-    for idx, (enz, pos) in enumerate(cuts[:24]):
-        ang = math.radians(90.0 - 360.0 * ((pos - 1) / seq_len))
-        x1, y1 = 0.94 * math.cos(ang), 0.94 * math.sin(ang)
-        r_text = 1.07 + (0.09 if idx % 2 else 0.0)
-        x2, y2 = r_text * math.cos(ang), r_text * math.sin(ang)
-        ax.plot([x1, x2], [y1, y2], color="#F8FAFC", lw=0.9, alpha=0.8, zorder=2)
-        ha = "left" if math.cos(ang) >= 0 else "right"
+    for tick in outer_ticks:
+        ra, aa = float(tick["raw_rad"]), float(tick["adj_rad"])
+        x1, y1 = 0.93 * math.cos(ra), 0.93 * math.sin(ra)
+        x2, y2 = 1.01 * math.cos(ra), 1.01 * math.sin(ra)
+        x3, y3 = 1.12 * math.cos(aa), 1.12 * math.sin(aa)
+        ax.plot([x1, x2, x3], [y1, y2, y3], color="#475569", lw=0.9, alpha=0.88, zorder=2)
+        ha = "left" if math.cos(aa) >= 0 else "right"
         ax.text(
-            (r_text + 0.03) * math.cos(ang),
-            (r_text + 0.03) * math.sin(ang),
-            f"{enz} ({pos})",
-            color="#CBD5E1",
-            fontsize=7.5,
+            1.15 * math.cos(aa),
+            1.15 * math.sin(aa),
+            str(tick["text"]),
+            color="#1E293B",
+            fontsize=7.8,
             ha=ha,
             va="center",
             zorder=4,
         )
 
-    ax.text(0, 0.06, title[:28], color="#F8FAFC", fontsize=13, fontweight="bold", ha="center", va="center")
-    ax.text(0, -0.07, f"{seq_len:,} bp", color="#94A3B8", fontsize=10, ha="center", va="center")
+    ax.text(0, 0.06, title[:28], color="#0F172A", fontsize=13.5, fontweight="bold", ha="center", va="center")
+    ax.text(0, -0.07, f"{seq_len:,} bp", color="#475569", fontsize=10.5, ha="center", va="center")
 
-    fig.tight_layout()
-    fig.savefig(png_out, dpi=180, facecolor=fig.get_facecolor())
-    plt.close(fig)
+    png_p = Path(png_out).resolve()
+    cuts_tsv = png_p.parent / "plasmid_cuts.tsv"
+    with cuts_tsv.open("w", encoding="utf-8", newline="") as fh:
+        w_c = csv.writer(fh, delimiter="\t")
+        w_c.writerow(["enzyme", "position_bp"])
+        for enz, pos in cuts[:24]:
+            w_c.writerow([enz, pos])
+
+    map_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Circular Plasmid Vector Map."""
+import csv, math
+from pathlib import Path
+import matplotlib.pyplot as plt
+from matplotlib.patches import Wedge
+
+HERE = Path(__file__).resolve().parent
+features = list(csv.DictReader((HERE / "plasmid_features.tsv").open("r", encoding="utf-8"), delimiter="\\t"))
+cuts = list(csv.DictReader((HERE / "plasmid_cuts.tsv").open("r", encoding="utf-8"), delimiter="\\t"))
+COLORS = {_KIND_COLORS!r}
+seq_len = {seq_len}
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(8.6, 8.6), dpi=300, facecolor="#FFFFFF")
+ax.set_xlim(-1.62, 1.62); ax.set_ylim(-1.62, 1.62); ax.set_aspect("equal"); ax.axis("off")
+
+theta = [2 * math.pi * k / 360.0 for k in range(361)]
+ax.plot([0.85 * math.cos(t) for t in theta], [0.85 * math.sin(t) for t in theta], color="#334155", lw=2.6)
+ax.plot([0.83 * math.cos(t) for t in theta], [0.83 * math.sin(t) for t in theta], color="#94A3B8", lw=0.9)
+
+inner = []
+for f in features:
+    kind = f.get("category") or f.get("kind", "")
+    if kind == "restriction_site":
+        continue
+    ang1 = 90.0 - 360.0 * (int(f.get("end_1based") or f["end"]) / seq_len)
+    ang2 = 90.0 - 360.0 * ((int(f.get("start_1based") or f["start"]) - 1) / seq_len)
+    if abs(ang2 - ang1) < 1.4: ang1 = ang2 - 1.4
+    col = COLORS.get(kind, "#64748B")
+    lbl = f.get("name") or f.get("label", "")
+    ax.add_patch(Wedge((0, 0), 0.92 if f["strand"] == "+" else 0.82, ang1, ang2, width=0.08, facecolor=col, edgecolor="#111827", lw=0.85, zorder=3))
+    mid = math.radians(0.5 * (ang1 + ang2))
+    inner.append({{"rx": 0.80 * math.cos(mid), "ry": 0.80 * math.sin(mid), "x": 0.56 * math.cos(mid), "y": 0.56 * math.sin(mid), "label": lbl[:20], "col": col}})
+
+for _ in range(90):
+    for i in range(len(inner)):
+        xi, yi = inner[i]["x"], inner[i]["y"]
+        for j in range(i + 1, len(inner)):
+            xj, yj = inner[j]["x"], inner[j]["y"]
+            dx, dy = xi - xj, yi - yj
+            if abs(dx) < 0.48 and abs(dy) < 0.17:
+                sy = 1.0 if dy >= 0 else -1.0; sx = 1.0 if dx >= 0 else -1.0
+                py = (0.17 - abs(dy)) * 0.35; px = (0.48 - abs(dx)) * 0.12
+                yi += sy * py; yj -= sy * py; xi += sx * px; xj -= sx * px
+                inner[j]["x"], inner[j]["y"] = xj, yj
+        if abs(xi) < 0.60 and abs(yi) < 0.22:
+            yi = 0.23 if yi >= 0 else -0.23
+        rn = math.hypot(xi, yi)
+        if rn > 0.70:
+            xi, yi = xi * 0.70 / rn, yi * 0.70 / rn
+        inner[i]["x"], inner[i]["y"] = xi, yi
+
+for it in inner:
+    ax.plot([it["rx"], it["x"]], [it["ry"], it["y"]], color="#94A3B8", lw=0.75, zorder=2)
+    ax.text(it["x"], it["y"], it["label"], color="#0F172A", fontsize=8.0, fontweight="semibold", ha="center", va="center",
+            bbox=dict(boxstyle="round,pad=0.20", facecolor="#F8FAFC", edgecolor=it["col"], lw=1.0), zorder=5)
+
+sorted_cuts = sorted(cuts[:24], key=lambda c: int(c["position_bp"]))
+raw_degs = [90.0 - 360.0 * ((int(c["position_bp"]) - 1) / seq_len) for c in sorted_cuts]
+adj_degs = list(raw_degs)
+for _ in range(12):
+    for k in range(1, len(adj_degs)):
+        if adj_degs[k - 1] - adj_degs[k] < 14.0:
+            sh = 0.5 * (14.0 - (adj_degs[k - 1] - adj_degs[k]))
+            adj_degs[k - 1] += sh; adj_degs[k] -= sh
+for c, rd, ad in zip(sorted_cuts, raw_degs, adj_degs):
+    ra, aa = math.radians(rd), math.radians(ad)
+    ax.plot([0.93 * math.cos(ra), 1.01 * math.cos(ra), 1.12 * math.cos(aa)], [0.93 * math.sin(ra), 1.01 * math.sin(ra), 1.12 * math.sin(aa)], color="#475569", lw=0.9)
+    ax.text(1.15 * math.cos(aa), 1.15 * math.sin(aa), f"{{c['enzyme']}} ({{c['position_bp']}})", color="#1E293B", fontsize=7.8,
+            ha="left" if math.cos(aa) >= 0 else "right", va="center")
+ax.text(0, 0.06, {title[:28]!r}, color="#0F172A", fontsize=13.5, fontweight="bold", ha="center", va="center")
+ax.text(0, -0.07, "{seq_len:,} bp", color="#475569", fontsize=10.5, ha="center", va="center")
+fig.savefig(HERE / {png_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {png_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, png_p, script_code=map_script, close=True)
 
 
 def main() -> int:

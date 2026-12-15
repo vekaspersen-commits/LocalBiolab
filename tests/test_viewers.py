@@ -218,6 +218,30 @@ seqB      MKT-AG
         self.assertEqual(rgba[8:12], b"\x00\x00\xff\xff")
         self.assertEqual(rgba[12:16], b"\xff\xff\xff\xff")
 
+    def test_gromacs_atom_ligand_promoted_to_hetatm_with_elements(self) -> None:
+        gmx_pdb = (
+            "MODEL        1\n"
+            "ATOM      1  CA  ALA A   1      10.000  10.000  10.000  1.00  0.00           C\n"
+            "ATOM      2  C   LIG B 130      57.820  55.890  28.350  1.00  0.00            \n"
+            "ATOM      3  O1  LIG B 130      55.660  54.050  29.290  1.00  0.00            \n"
+            "ATOM      4  N   LIG B 130      56.530  56.090  29.020  1.00  0.00            \n"
+            "ENDMDL\nEND\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "trajectory_movie.pdb"
+            p.write_text(gmx_pdb, encoding="utf-8")
+            payload = prepare_structure_payload(p)
+        self.assertTrue(payload["has_polymer"])
+        self.assertTrue(payload["has_ligand"])
+        self.assertIn("ATOM      1  CA  ALA", payload["data"])
+        self.assertIn("HETATM    2  C   LIG B 130", payload["data"])
+        self.assertTrue(
+            any(ln.startswith("HETATM") and ln.rstrip().endswith("O") for ln in payload["data"].splitlines())
+        )
+        self.assertTrue(
+            any(ln.startswith("HETATM") and ln.rstrip().endswith("N") for ln in payload["data"].splitlines())
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

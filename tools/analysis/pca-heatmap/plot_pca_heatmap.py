@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import matplotlib
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-from scipy.cluster.hierarchy import leaves_list, linkage
-from sklearn.decomposition import PCA
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.cluster.hierarchy import leaves_list, linkage  # noqa: E402
+from sklearn.decomposition import PCA  # noqa: E402
+
+from localbiolab.pubplot import apply_publication_style, repel_labels, save_publication_figure  # noqa: E402
 
 
 def _infer_group(sample_name: str) -> str:
@@ -63,41 +71,83 @@ def main() -> int:
     coords = pca.fit_transform(mat.T)
     var_exp = [round(float(v) * 100.0, 2) for v in pca.explained_variance_ratio_]
 
-    for p in (args.pca_out, args.heatmap_out, args.coords_out, args.summary_out):
-        Path(p).resolve().parent.mkdir(parents=True, exist_ok=True)
+    pca_p = Path(args.pca_out).resolve()
+    heat_p = Path(args.heatmap_out).resolve()
+    coords_p = Path(args.coords_out).resolve()
+    for p in (pca_p, heat_p, coords_p, Path(args.summary_out)):
+        p.resolve().parent.mkdir(parents=True, exist_ok=True)
 
     coord_rows = []
     for idx, sname in enumerate(sample_cols):
         pc1 = float(coords[idx, 0])
         pc2 = float(coords[idx, 1]) if n_comp > 1 else 0.0
         coord_rows.append({"sample": sname, "group": _infer_group(sname), "PC1": round(pc1, 4), "PC2": round(pc2, 4)})
-    pd.DataFrame(coord_rows).to_csv(args.coords_out, sep="\t", index=False)
+    pd.DataFrame(coord_rows).to_csv(coords_p, sep="\t", index=False)
 
-    # Plot PCA
-    plt.style.use("seaborn-v0_8-whitegrid")
-    fig, ax = plt.subplots(figsize=(7.6, 5.4), dpi=140)
+    # Plot PCA (300-DPI PNG + SVG + standalone reproduction script)
+    apply_publication_style(despine=True, grid_axis="both")
+    fig, ax = plt.subplots(figsize=(7.8, 5.6), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=True, grid_axis="both", ax=ax)
+    ax.axhline(0.0, color="#CBD5E1", lw=0.9, ls="--", zorder=1)
+    ax.axvline(0.0, color="#CBD5E1", lw=0.9, ls="--", zorder=1)
     groups = list(dict.fromkeys(r["group"] for r in coord_rows))
-    palette = ["#2563EB", "#EF4444", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899"]
+    palette = ["#2563EB", "#DC2626", "#059669", "#D97706", "#7C3AED", "#DB2777"]
     for g_idx, grp in enumerate(groups):
         sub = [r for r in coord_rows if r["group"] == grp]
         ax.scatter(
             [r["PC1"] for r in sub],
             [r["PC2"] for r in sub],
-            s=75,
+            s=85,
             color=palette[g_idx % len(palette)],
             label=grp,
-            edgecolors="#0F172A",
-            linewidths=0.6,
+            edgecolors="#FFFFFF",
+            linewidths=0.8,
+            zorder=4,
         )
-    for r in coord_rows:
-        ax.annotate(r["sample"], (r["PC1"], r["PC2"]), xytext=(5, 4), textcoords="offset points", fontsize=8)
-    ax.set_xlabel(f"PC1 ({var_exp[0]:.1f}% variance)")
-    ax.set_ylabel(f"PC2 ({var_exp[1] if len(var_exp) > 1 else 0.0:.1f}% variance)")
-    ax.set_title("Sample PCA")
-    ax.legend(fontsize=8.5)
-    fig.tight_layout()
-    fig.savefig(args.pca_out)
-    plt.close(fig)
+    xs_pca = [r["PC1"] for r in coord_rows]
+    ys_pca = [r["PC2"] for r in coord_rows]
+    dx_p = max(1.0, (max(xs_pca) - min(xs_pca)) * 0.16)
+    dy_p = max(1.0, (max(ys_pca) - min(ys_pca)) * 0.16)
+    ax.set_xlim(min(xs_pca) - dx_p, max(xs_pca) + dx_p)
+    ax.set_ylim(min(ys_pca) - dy_p, max(ys_pca) + dy_p)
+    repel_labels(ax, xs_pca, ys_pca, [r["sample"] for r in coord_rows], fontsize=8.2)
+    pc2_var = var_exp[1] if len(var_exp) > 1 else 0.0
+    ax.set_xlabel(f"PC1 ({var_exp[0]:.1f}% variance)", fontsize=11.0, fontweight="bold")
+    ax.set_ylabel(f"PC2 ({pc2_var:.1f}% variance)", fontsize=11.0, fontweight="bold")
+    ax.set_title("Sample Principal Component Analysis (PCA)", fontsize=12.0, fontweight="bold", pad=12)
+    ax.legend(frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.8)
+
+    pca_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Sample PCA Plot."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+df = pd.read_csv(HERE / {coords_p.name!r}, sep="\\t")
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(7.8, 5.6), dpi=300, facecolor="#FFFFFF")
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+ax.grid(True, color="#E2E8F0", lw=0.6, alpha=0.8, zorder=0)
+ax.axhline(0.0, color="#CBD5E1", lw=0.9, ls="--", zorder=1)
+ax.axvline(0.0, color="#CBD5E1", lw=0.9, ls="--", zorder=1)
+
+palette = ["#2563EB", "#DC2626", "#059669", "#D97706", "#7C3AED", "#DB2777"]
+for g_idx, (grp, sub) in enumerate(df.groupby("group", sort=False)):
+    ax.scatter(sub["PC1"], sub["PC2"], s=85, color=palette[g_idx % len(palette)], label=grp, edgecolors="#FFFFFF", linewidths=0.8, zorder=4)
+for _, r in df.iterrows():
+    ax.annotate(str(r["sample"]), (r["PC1"], r["PC2"]), xytext=(6, 5), textcoords="offset points", fontsize=8.2, fontweight="semibold")
+
+ax.set_xlabel("PC1 ({var_exp[0]:.1f}% variance)", fontsize=11.0, fontweight="bold")
+ax.set_ylabel("PC2 ({pc2_var:.1f}% variance)", fontsize=11.0, fontweight="bold")
+ax.set_title("Sample Principal Component Analysis (PCA)", fontsize=12.0, fontweight="bold", pad=12)
+ax.legend(frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.8)
+fig.savefig(HERE / {pca_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {pca_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, pca_p, script_code=pca_script, close=True)
 
     # Top variable features Z-score heatmap
     variances = np.var(mat, axis=1)
@@ -122,19 +172,47 @@ def main() -> int:
     genes_ord = [sub_genes[i] for i in row_order]
     cols_ord = [sample_cols[j] for j in col_order]
 
+    z_df = pd.DataFrame(z_ord, index=genes_ord, columns=cols_ord)
+    z_df.index.name = "feature"
+    z_df.to_csv(heat_p.parent / "clustered_zscores.tsv", sep="\t")
+
+    apply_publication_style(despine=False, grid_axis=None)
     fig_h = max(5.2, min(14.0, 2.2 + 0.22 * len(genes_ord)))
-    fig, ax = plt.subplots(figsize=(max(6.8, 2.5 + 0.65 * len(cols_ord)), fig_h), dpi=140)
-    im = ax.imshow(z_ord, aspect="auto", cmap="RdBu_r", vmin=-2.5, vmax=2.5)
+    fig, ax = plt.subplots(figsize=(max(6.8, 2.5 + 0.65 * len(cols_ord)), fig_h), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=False, grid_axis=None, ax=ax)
+    im = ax.imshow(z_ord, aspect="auto", cmap="RdBu_r", vmin=-2.5, vmax=2.5, interpolation="nearest")
     ax.set_xticks(range(len(cols_ord)))
-    ax.set_xticklabels(cols_ord, rotation=35, ha="right", fontsize=8.5)
+    ax.set_xticklabels(cols_ord, rotation=35, ha="right", fontsize=8.8)
     ax.set_yticks(range(len(genes_ord)))
-    ax.set_yticklabels(genes_ord, fontsize=7.5)
-    ax.set_title(f"Clustered Z-Score Heatmap (Top {len(genes_ord)} Variable Features)")
+    ax.set_yticklabels(genes_ord, fontsize=7.8)
+    ax.set_title(f"Clustered Z-Score Heatmap (Top {len(genes_ord)} Variable Features)", fontsize=12.0, fontweight="bold", pad=10)
     cbar = fig.colorbar(im, ax=ax, shrink=0.65)
-    cbar.set_label("Row Z-score")
-    fig.tight_layout()
-    fig.savefig(args.heatmap_out)
-    plt.close(fig)
+    cbar.set_label("Row Z-score", fontsize=9.5, fontweight="bold")
+
+    heat_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Clustered Z-Score Expression Heatmap."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+df = pd.read_csv(HERE / "clustered_zscores.tsv", sep="\\t", index_col=0)
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig_h = max(5.2, min(14.0, 2.2 + 0.22 * len(df.index)))
+fig, ax = plt.subplots(figsize=(max(6.8, 2.5 + 0.65 * len(df.columns)), fig_h), dpi=300, facecolor="#FFFFFF")
+im = ax.imshow(df.to_numpy(), aspect="auto", cmap="RdBu_r", vmin=-2.5, vmax=2.5, interpolation="nearest")
+ax.set_xticks(range(len(df.columns)))
+ax.set_xticklabels(df.columns, rotation=35, ha="right", fontsize=8.8)
+ax.set_yticks(range(len(df.index)))
+ax.set_yticklabels(df.index, fontsize=7.8)
+ax.set_title(f"Clustered Z-Score Heatmap (Top {{len(df.index)}} Variable Features)", fontsize=12.0, fontweight="bold", pad=10)
+cbar = fig.colorbar(im, ax=ax, shrink=0.65)
+cbar.set_label("Row Z-score", fontsize=9.5, fontweight="bold")
+fig.savefig(HERE / {heat_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {heat_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, heat_p, script_code=heat_script, close=True)
 
     summary = {
         "samples": sample_cols,

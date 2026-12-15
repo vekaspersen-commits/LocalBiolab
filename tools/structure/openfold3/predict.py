@@ -12,9 +12,74 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.fasta_select import parse_fasta_records, select_design_fasta_records
+
 
 def _parse_bool(raw: str) -> bool:
     return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _is_wsl2() -> bool:
+    """Return True when running inside Windows Subsystem for Linux (WDDM GPU)."""
+    try:
+        ver = Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+        return "microsoft" in ver or "wsl" in ver
+    except OSError:
+        return False
+
+
+def _cuda_alloc_conf(is_wsl2: bool) -> str:
+    """Select PyTorch CUDA allocator config avoiding WSL2 WDDM cuMemMap failures."""
+    return "max_split_size_mb:128" if is_wsl2 else "expandable_segments:True"
+
+
+_CUDA_FALLBACK_TOKENS = (
+    "out of memory",
+    "cuda",
+    "gpu mapping",
+    "device not ready",
+    "no kernel image",
+    "cublas",
+    "cudnn",
+    "triton",
+    "oom",
+)
+
+
+def _should_fallback_to_cpu(returncode: int, cifs: list[Path], err_text: str) -> bool:
+    """Return True when GPU run failed or exited 0 with no .cif due to a CUDA/OOM error."""
+    if returncode == 0 and cifs:
+        return False
+    low = err_text.lower()
+    return any(tok in low for tok in _CUDA_FALLBACK_TOKENS)
+
+
+def _collect_run_logs(log_path: Path | None, out_dir: Path, fallback_text: str = "") -> str:
+    parts = [fallback_text] if fallback_text else []
+    if log_path is not None and log_path.is_file():
+        try:
+            parts.append(log_path.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            pass
+    logs_dir = out_dir / "logs"
+    if logs_dir.is_dir():
+        for log_p in sorted(logs_dir.glob("predict_err*.log")):
+            try:
+                parts.append(log_p.read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                pass
+    return "\n".join(parts)
+
+
+def _run_to_logfile(cmd: list[str], env: dict[str, str], log_path: Path) -> int:
+    """Run command redirecting stdout/stderr to a file so child forkserver processes cannot deadlock PIPE."""
+    with log_path.open("w", encoding="utf-8", errors="replace") as log_fh:
+        proc = subprocess.run(cmd, env=env, shell=False, stdout=log_fh, stderr=subprocess.STDOUT)
+    return proc.returncode
 
 
 def _parse_fasta(text: str) -> list[tuple[str, str]]:
@@ -204,20 +269,19 @@ def build_query_json(
     fasta_text: str,
     ligand_smiles: str = "",
     precomputed_msa_path: str | None = None,
+    multi_record_mode: str = "auto",
 ) -> dict[str, Any]:
     """Build strict OpenFold3 InferenceQuerySet JSON from FASTA protein chains plus optional SMILES/MSA."""
-    records = _parse_fasta(fasta_text)
-    if not records:
+    raw_records = parse_fasta_records(fasta_text)
+    if not raw_records:
         raise ValueError("Input FASTA contains no protein sequences for OpenFold3.")
+    selected_records, _ = select_design_fasta_records(raw_records, mode=multi_record_mode)
 
     chains: list[dict[str, Any]] = []
-    for idx, (_seq_id, seq) in enumerate(records):
+    for idx, (_seq_hdr, clean_seq) in enumerate(selected_records):
         chain_letter = chr(ord("A") + (idx % 26))
         if idx >= 26:
             chain_letter = f"{chain_letter}{idx // 26}"
-        clean_seq = "".join(ch for ch in seq.upper() if ch.isalpha())
-        if not clean_seq:
-            continue
         chain_obj: dict[str, Any] = {
             "chain_ids": [chain_letter],
             "molecule_type": "protein",
@@ -339,6 +403,11 @@ def main() -> int:
         choices=["low_mem_gpu", "standard_gpu", "cpu_ram_only"],
         default="low_mem_gpu",
     )
+    parser.add_argument(
+        "--multi-record-mode",
+        choices=["auto", "top_design", "multimer"],
+        default="auto",
+    )
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
@@ -381,7 +450,7 @@ def main() -> int:
     if active_memory_mode == "cpu_ram_only":
         env["CUDA_VISIBLE_DEVICES"] = ""
     else:
-        env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        env.setdefault("PYTORCH_CUDA_ALLOC_CONF", _cuda_alloc_conf(_is_wsl2()))
 
     import yaml
 
@@ -391,22 +460,33 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        all_recs = parse_fasta_records(fasta_text)
+        selected_recs, selected_single = select_design_fasta_records(
+            all_recs, mode=args.multi_record_mode
+        )
+        if selected_single and selected_recs:
+            print(
+                f"OpenFold3 multi-design FASTA detected ({len(all_recs)} records); "
+                f"folding top candidate: {selected_recs[0][0][:80]}",
+                file=sys.stderr,
+            )
         staged_msa: str | None = None
         if has_local_msa:
-            first_recs = _parse_fasta(fasta_text)
-            q_seq = "".join(c for c in first_recs[0][1].upper() if c.isalpha()) if first_recs else ""
+            q_seq = selected_recs[0][1] if selected_recs else ""
             staged_msa = str(prepare_local_msa(msa_file, q_seq, work))
 
         query_obj = build_query_json(
             fasta_text,
             args.ligand_smiles,
             precomputed_msa_path=staged_msa,
+            multi_record_mode=args.multi_record_mode,
         )
         use_msa_server = False if has_local_msa else _parse_bool(args.use_msa_server)
 
         q_json = work / "queries.json"
         r_yaml = work / "runner.yaml"
         out_dir = work / "of3_out"
+        log_path = work / "run_openfold.log"
         q_json.write_text(json.dumps(query_obj, indent=2), encoding="utf-8")
         r_yaml.write_text(yaml.safe_dump(runner_cfg, sort_keys=False), encoding="utf-8")
 
@@ -426,31 +506,33 @@ def main() -> int:
         if ckpt:
             cmd.extend(["--inference-ckpt-path", ckpt])
 
-        res = subprocess.run(cmd, env=env, shell=False, capture_output=True, text=True)
-        if res.returncode != 0 and active_memory_mode != "cpu_ram_only":
-            err_text = f"{res.stderr}\n{res.stdout}".lower()
-            if any(
-                tok in err_text
-                for tok in ("out of memory", "cuda", "no kernel image", "cublas", "cudnn", "triton")
-            ):
-                print(
-                    f"OpenFold3 GPU execution failed ({active_memory_mode}); retrying with cpu_ram_only...",
-                    file=sys.stderr,
-                )
-                active_memory_mode = "cpu_ram_only"
-                r_yaml.write_text(yaml.safe_dump(build_runner_yaml(active_memory_mode), sort_keys=False), encoding="utf-8")
-                cpu_env = dict(env)
-                cpu_env["CUDA_VISIBLE_DEVICES"] = ""
-                res = subprocess.run(cmd, env=cpu_env, shell=False, capture_output=True, text=True)
-
-        if res.returncode != 0:
-            msg = res.stderr.strip() or res.stdout.strip() or f"exit code {res.returncode}"
-            print(f"OpenFold3 failed: {msg}", file=sys.stderr)
-            return res.returncode or 1
-
+        rc = _run_to_logfile(cmd, env, log_path)
         cifs = sorted(out_dir.rglob("*.cif"))
+        err_text = _collect_run_logs(log_path, out_dir)
+        if active_memory_mode != "cpu_ram_only" and _should_fallback_to_cpu(
+            rc, cifs, err_text
+        ):
+            print(
+                f"OpenFold3 GPU execution failed ({active_memory_mode}); retrying with cpu_ram_only...",
+                file=sys.stderr,
+            )
+            active_memory_mode = "cpu_ram_only"
+            r_yaml.write_text(yaml.safe_dump(build_runner_yaml(active_memory_mode), sort_keys=False), encoding="utf-8")
+            cpu_env = dict(env)
+            cpu_env["CUDA_VISIBLE_DEVICES"] = ""
+            cpu_env.pop("PYTORCH_CUDA_ALLOC_CONF", None)
+            rc = _run_to_logfile(cmd, cpu_env, log_path)
+            cifs = sorted(out_dir.rglob("*.cif"))
+            err_text = _collect_run_logs(log_path, out_dir)
+
+        if rc != 0:
+            msg = err_text.strip() or f"exit code {rc}"
+            tail = msg[-1500:] if len(msg) > 1500 else msg
+            print(f"OpenFold3 failed: {tail}", file=sys.stderr)
+            return rc or 1
+
         if not cifs:
-            detail = (res.stderr or res.stdout or "").strip()
+            detail = err_text.strip()
             tail = detail[-1200:] if len(detail) > 1200 else detail
             print(
                 f"OpenFold3 finished without producing a .cif structure.{(' Details: ' + tail) if tail else ''}",
@@ -464,6 +546,9 @@ def main() -> int:
         conf_files = sorted(out_dir.rglob("*confidence*.json"))
         conf_data: dict[str, Any] = {
             "chains": len(query_obj["queries"]["localbiolab_query"]["chains"]),
+            "input_record_count": len(all_recs),
+            "multi_record_mode": args.multi_record_mode,
+            "selected_sequence_id": selected_recs[0][0] if selected_recs else "",
             "num_diffusion_samples": args.diffusion_samples,
             "num_model_seeds": args.model_seeds,
             "memory_mode": active_memory_mode,

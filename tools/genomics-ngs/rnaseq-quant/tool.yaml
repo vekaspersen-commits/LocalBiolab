@@ -25,6 +25,11 @@ ports:
       type: reads.fastq
       cardinality: single
       required: false
+    - name: cohort_counts
+      label: Cohort Count Matrix to Merge Into (Optional TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: false
   outputs:
     - name: quant_table
       label: Transcript Quantification (TPM & Counts TSV)
@@ -87,6 +92,7 @@ backends:
       - "--r2={inputs.reads_r2}"
       - "--transcriptome"
       - "{inputs.transcriptome}"
+      - "--cohort-counts={inputs.cohort_counts}"
       - "--quant-out"
       - "{outputs.quant_table}"
       - "--counts-out"

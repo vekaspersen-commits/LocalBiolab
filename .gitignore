@@ -24,10 +24,11 @@ runs/
 cache/
 tmp/
 github_upload/
+add/
 
 # Project planning, knowledge base & agent config (dev-only)
 knowledge/
-docs/
+docs/superpowers/
 .agents/
 .codex/
 .impeccable/

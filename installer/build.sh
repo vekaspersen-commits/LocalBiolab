@@ -62,7 +62,7 @@ repo = pathlib.Path(sys.argv[1])
 stage = pathlib.Path(sys.argv[2])
 ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store")
 
-for folder in ("localbiolab", "tools", "presets"):
+for folder in ("localbiolab", "tools", "presets", "benchmarks"):
     src = repo / folder
     dst = stage / folder
     shutil.copytree(src, dst, ignore=ignore)

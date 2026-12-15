@@ -7,8 +7,15 @@ import csv
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 # enzyme_name -> (recognition_5_to_3, cut_offset_top_strand)
 ENZYMES: dict[str, tuple[str, int]] = {
@@ -150,40 +157,80 @@ def render_virtual_gel(
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt  # noqa: E402
 
+    apply_publication_style(despine=False, grid_axis=None)
     display_lanes = [r for r in results if r["cut_count"] > 0][:12] or results[:8]
     n_lanes = 1 + len(display_lanes)
-    fig, ax = plt.subplots(figsize=(max(7.2, 0.85 * n_lanes + 2.5), 5.2), dpi=220)
-    ax.set_facecolor("#0F172A")
-    fig.patch.set_facecolor("#FFFFFF")
+    fig, ax = plt.subplots(figsize=(max(7.6, 0.88 * n_lanes + 2.6), 5.4), dpi=300, facecolor="#FFFFFF")
+    ax.set_facecolor("#0B1120")
 
-    # Lane 0: 1 kb DNA ladder
     for bp in _LADDER_1KB:
         y = _migration_y(bp, gel_pct)
         ax.hlines(y, -0.32, 0.32, colors="#E2E8F0", linewidth=2.6 if bp in (3000, 1000) else 1.8)
-        ax.text(-0.42, y, f"{bp/1000:.1f}k" if bp >= 1000 else f"{bp}", va="center", ha="right", fontsize=7.5, color="#334155")
+        ax.text(-0.42, y, f"{bp/1000:.1f}k" if bp >= 1000 else f"{bp}", va="center", ha="right", fontsize=8.5, fontweight="semibold", color="#CBD5E1")
 
+    gel_rows = ["enzyme\tcut_count\tfragment_bp"]
     for lane_idx, res in enumerate(display_lanes, start=1):
         for bp in res["fragments_bp"]:
             y = _migration_y(bp, gel_pct)
             lw = max(1.4, min(3.4, 1.3 + math.log10(max(100, bp)) * 0.45))
             ax.hlines(y, lane_idx - 0.32, lane_idx + 0.32, colors="#34D399", linewidth=lw)
+            gel_rows.append(f"{res['enzyme']}\t{res['cut_count']}\t{bp}")
+
+    plot_p = Path(plot_out).resolve()
+    (plot_p.parent / "gel_fragments.tsv").write_text("\n".join(gel_rows) + "\n", encoding="utf-8")
 
     labels = ["Ladder"] + [f"{r['enzyme']}\n({r['cut_count']})" for r in display_lanes]
     ax.set_xticks(list(range(n_lanes)))
-    ax.set_xticklabels(labels, fontsize=8.5, rotation=25 if n_lanes > 7 else 0, ha="right" if n_lanes > 7 else "center")
+    ax.set_xticklabels(labels, fontsize=8.8, rotation=25 if n_lanes > 7 else 0, ha="right" if n_lanes > 7 else "center")
     ax.set_xlim(-0.85, n_lanes - 0.35)
     ax.set_ylim(-0.05, 1.05)
     ax.invert_yaxis()
     ax.set_yticks([])
     ax.set_title(
         f"Virtual {gel_pct:.1f}% Agarose Gel: {seq_id} ({seq_len} bp, {topology})",
-        fontsize=11,
+        fontsize=11.5,
         fontweight="bold",
         color="#0F172A",
+        pad=10,
     )
-    fig.tight_layout()
-    fig.savefig(plot_out, dpi=220, bbox_inches="tight")
-    plt.close(fig)
+
+    gel_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Virtual Agarose Restriction Digest Gel."""
+import csv, math
+from pathlib import Path
+import matplotlib.pyplot as plt
+
+HERE = Path(__file__).resolve().parent
+rows = list(csv.DictReader((HERE / "gel_fragments.tsv").open("r", encoding="utf-8"), delimiter="\\t"))
+ladder = {_LADDER_1KB!r}
+gel_pct = {gel_pct}
+def mig_y(bp): return 1.0 - (math.log10(max(80.0, float(bp))) - 1.9) / (2.3 + 0.25 * (gel_pct - 1.0))
+
+lanes = []
+by_enz = {{}}
+for r in rows:
+    if r["enzyme"] not in by_enz:
+        lanes.append((r["enzyme"], int(r["cut_count"])))
+        by_enz[r["enzyme"]] = []
+    by_enz[r["enzyme"]].append(int(r["fragment_bp"]))
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+n_lanes = 1 + len(lanes)
+fig, ax = plt.subplots(figsize=(max(7.6, 0.88 * n_lanes + 2.6), 5.4), dpi=300, facecolor="#FFFFFF")
+ax.set_facecolor("#0B1120")
+for bp in ladder:
+    y = mig_y(bp); ax.hlines(y, -0.32, 0.32, colors="#E2E8F0", lw=2.6 if bp in (3000, 1000) else 1.8)
+    ax.text(-0.42, y, f"{{bp/1000:.1f}}k" if bp >= 1000 else f"{{bp}}", va="center", ha="right", fontsize=8.5, fontweight="semibold", color="#CBD5E1")
+for li, (enz, _) in enumerate(lanes, 1):
+    for bp in by_enz[enz]:
+        ax.hlines(mig_y(bp), li - 0.32, li + 0.32, colors="#34D399", lw=max(1.4, min(3.4, 1.3 + math.log10(max(100, bp)) * 0.45)))
+ax.set_xticks(range(n_lanes)); ax.set_xticklabels(["Ladder"] + [f"{{e}}\\n({{c}})" for e, c in lanes], fontsize=8.8)
+ax.set_xlim(-0.85, n_lanes - 0.35); ax.set_ylim(-0.05, 1.05); ax.invert_yaxis(); ax.set_yticks([])
+ax.set_title("Virtual {gel_pct:.1f}% Agarose Gel: {seq_id} ({seq_len} bp, {topology})", fontsize=11.5, fontweight="bold")
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=gel_script, close=True)
 
 
 def main() -> int:

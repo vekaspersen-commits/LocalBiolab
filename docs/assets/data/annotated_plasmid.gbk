@@ -1,0 +1,66 @@
+LOCUS       pLocalBiolab_1LY    2782 bp    DNA     circular SYN 02-DEC-2026
+DEFINITION  Annotated plasmid map for pLocalBiolab_1LYZ_Stabilized.
+FEATURES             Location/Qualifiers
+     CDS             1..364
+                     /label="Lysozyme_Stabilized"
+     misc_feature    365..2782
+                     /label="pLocalBiolab_T7"
+     promoter        2714..2733
+                     /label="T7_promoter"
+     RBS             2764..2769
+                     /label="RBS_ShineDalgarno"
+     RBS             complement(1936..1941)
+                     /label="RBS_ShineDalgarno"
+     tag             370..387
+                     /label="His6_tag"
+     terminator      454..501
+                     /label="T7_terminator"
+ORIGIN
+        1 aaagtgtttg gccgttgcga actggcggcg gcgatgaaac gtcatggcct ggataactat
+       61 cgtggctata gcctgggcaa ctgggtgtgc gcggcgaaat ttgaaagcaa ctttaacacc
+      121 caggcgacca accgtaacac cgatggcagc accgattatg gcattttaca gattaacagc
+      181 cgttggtggt gcaacgatgg ccgtaccccg ggcagccgta acctgtgcaa cattccgtgc
+      241 agcgcgctgc tgagcagcga tattaccgcg agcgtgaact gcgcgaaaaa aattgtgagc
+      301 gatggcaacg gcatgaacgc gtgggtggcg tggcgtaacc gttgcaaagg caccgatgtg
+      361 caggaattcc atcatcatca tcatcatgta atggagttac gtgaaatgga tccggccgtg
+      421 gttgcctcgg ttcctctgga ggtgcgcgca ggtctagcat aaccccttgg ggcctctaaa
+      481 cgggtcttga ggggtttttt gttagtgatc tggatcaggc gtttgaacag gactggacaa
+      541 cgctccgatc aagtacctgg ggtgtggatc atggtcggtg catagtagtg ggcacgtaca
+      601 tcctccgtcg gtcccccaag gccggctcca ccttagcgat tcgcataaag ggaccattcc
+      661 cctcgctttg cgttaccaag cacctctacg ggtattggtc accgttagga ttgaggaaaa
+      721 tatttacgca atacgaaaag cgtcgtctcg tatcctcatt tatctatcgc ggtagcagca
+      781 cttaattacc agcggagcac atagtactag acagcagatg acctagctta caattatccc
+      841 ccgtgctaag acctcgctac atattggaag catcgcgaag ctactctaac agctgatgct
+      901 ataacgtatg ttggtttggc aaccgtcgca ctcgtcgtgg tccgacgctc tttagaggtc
+      961 gggtcatttg ctgaaccctt tctcgaaaac tatgatcgga gcatgcaact gcaagcctta
+     1021 tcaattatta ttgaatctag ctagcacggt acgataggtg cctgagtgtg ctcggggaca
+     1081 cggagtttta gttgtgagtg gaagctttag ttaagaagtg tggaccaacc agtaagcatc
+     1141 aaaatactag tgtcatgcgc taattttcag actcgtccgc gaacttagta agagccggag
+     1201 aactgccccg atgtgcccgt acgagcgtag cgttacgagt atgggcaagt accaagcaga
+     1261 gttgcagttt aggcggtaat taatcttaga gactccgcta aatgctccgc gtgtttcatt
+     1321 gctggcgacg catcccgttt aggaagtgat tgtaagaacc ggcggagcgt gtacggtact
+     1381 agtaaaaaag caataaatac ctccagtaca gttattaagt cgaaacacca agacaagctc
+     1441 tattaggcca acttaactta gtcccaccta ctatagacag tattggggat tcgatttcgt
+     1501 cgacgatctg cttccacacg ccagctccta gataatagag ataacccgct gtctcttaca
+     1561 tacacgtata acccttgcgc ctgtggaacg aaatctataa cgccgatgga taaggcataa
+     1621 caccgacagc agaagcgacg aacctacgca cccctctctg cagtttagag gcgtggcgct
+     1681 tgactggttt agtacctagg agtgtatagt gccctcttta atgggtgact cagtccttat
+     1741 gttgatgatc actccattgc taaaattaac ccataatcgg ctcatcggca ttgttgccca
+     1801 ttttcagagc ggtttcgcaa cccactttcc taccacgtag acgccatgcg tgtctattcg
+     1861 gctatggaaa gggtatggga atggagaaac cagtagacta gtaaaaaggg gtagagtgcc
+     1921 aacggacaag gcagcctcct tgatggcgtg gaggatgggt cgcggtatcg agtacgtgat
+     1981 gcttagccat agcatgtttt ctaaggatac gatgtcagcg gtaatgttat cgttgaccac
+     2041 ggcgacgtta tttgtattgg tgttagggct tatgcatcgg tattgctgac caaatccacg
+     2101 tgagatttgg gtaaatcccc tatggagcgg catgcctttg tagtcccacg gcttacctgg
+     2161 agcatgccgc agccgacagg tggagttcta cgcagctgaa tctgcgacta agctggtagg
+     2221 acaaatagtg ggtcccgcac ctggacccgc agatacctgg cggcggtggg aggccatact
+     2281 actcactgct agttagactt acgccgtgct atcaaatctt cctgggctgc tagcaagatc
+     2341 tagccgagca tgtttgctag agcagacttt caaagatatg ctgggtagag gtcgaggtta
+     2401 ttatttgtta ccaattctca ttgtgtttcg gaacttgcgt tttaggtatg tcttagtgac
+     2461 tctaaatacc aaggcagtcc tcgatccgtt cctaataagg aatggtgatt ccctgtcata
+     2521 ccaatctacc ccctgttatg cgcgtttgtc gttagaccaa tgtcagcgca gcggcagatc
+     2581 aagcaggagg cggaatgtaa acagaaggta tgcttaggtg gatagggagt gagcaacaaa
+     2641 cggatcgttt ctcccatgcc aagttggcac agggaactac ctgcggcggt ttgcctctag
+     2701 tacagggcaa cgataatacg actcactata gggttcaact gggaccgggg ctcattgcac
+     2761 gccaaggaga aagaggcccc ag
+//

@@ -59,6 +59,12 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "insilico-pcr$\r$\n"
             FileClose $0
         SectionEnd
+        Section /o "mRNA Codon & Secondary Structure Optimizer (190 MB)" SecTool_mrna_stability_design
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "mrna-stability-design$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "OSTIR Ribosome Binding Site Calculator (220 MB)" SecTool_ostir_rbs
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
@@ -77,16 +83,34 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "plasmid-assemble$\r$\n"
             FileClose $0
         SectionEnd
+        Section /o "Promoter, RBS & Terminator Scanner (190 MB)" SecTool_promoter_terminator_scan
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "promoter-terminator-scan$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "Restriction Enzyme Digest & Virtual Gel (160 MB)" SecTool_restriction_digest
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "restriction-digest$\r$\n"
             FileClose $0
         SectionEnd
+        Section /o "RNA Duplex & siRNA/ASO Target Designer (190 MB)" SecTool_rna_duplex_hybrid
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "rna-duplex-hybrid$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "Sanger Sequencing Clone Verification (160 MB)" SecTool_sanger_verify
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "sanger-verify$\r$\n"
+            FileClose $0
+        SectionEnd
+        Section /o "Site-Directed Mutagenesis Primer Designer (160 MB)" SecTool_mutagenesis_primer_design
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "mutagenesis-primer-design$\r$\n"
             FileClose $0
         SectionEnd
         Section /o "ViennaRNA Secondary Structure Fold (190 MB)" SecTool_viennarna_fold
@@ -141,6 +165,12 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "minimap2-align$\r$\n"
+            FileClose $0
+        SectionEnd
+        Section /o "Prodigal Prokaryotic Gene Predictor (165 MB)" SecTool_prodigal_orf_predict
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "prodigal-orf-predict$\r$\n"
             FileClose $0
         SectionEnd
         Section /o "Salmon RNA-Seq Quantification (240 MB)" SecTool_rnaseq_quant
@@ -209,16 +239,16 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "mafft-align$\r$\n"
             FileClose $0
         SectionEnd
-        Section /o "MSA Consensus & Conservation Logo (160 MB)" SecTool_msa_consensus_logo
-            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
-            FileSeek $0 0 END
-            FileWrite $0 "msa-consensus-logo$\r$\n"
-            FileClose $0
-        SectionEnd
         Section /o "MUSCLE v5 Multiple Sequence Align (110 MB)" SecTool_muscle_align
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "muscle-align$\r$\n"
+            FileClose $0
+        SectionEnd
+        Section /o "RNAalifold Consensus RNA Structure (190 MB)" SecTool_rna_alifold
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "rna-alifold$\r$\n"
             FileClose $0
         SectionEnd
         Section /o "trimAl Sequence Trimmer (85 MB)" SecTool_trimal_trim
@@ -230,6 +260,12 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
     SectionGroupEnd
 
     SectionGroup "Evolution, Phylogeny & Properties" SecCat_analysis
+        Section /o "CataPro Enzyme Kinetics Predictor (3400 MB + 6 GB DB)" SecTool_catapro_kinetics
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "catapro-kinetics$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "Differential Expression & Fold-Change Stats (340 MB)" SecTool_diff_expr_stats
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
@@ -266,28 +302,16 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "pca-heatmap$\r$\n"
             FileClose $0
         SectionEnd
-        Section /o "Protein Physicochemical Properties (160 MB)" SecTool_protein_props
+        Section /o "Protein Sequence Profiler (Props, Solubility & Topology) (165 MB)" SecTool_protein_props
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "protein-props$\r$\n"
             FileClose $0
         SectionEnd
-        Section /o "Protein Solubility & Aggregation Predictor (160 MB)" SecTool_protein_solubility
-            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
-            FileSeek $0 0 END
-            FileWrite $0 "protein-solubility$\r$\n"
-            FileClose $0
-        SectionEnd
-        Section /o "Shannon Entropy & Conservation (240 MB)" SecTool_shannon_entropy
+        Section /o "Shannon Conservation & Sequence Logo (180 MB)" SecTool_shannon_entropy
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "shannon-entropy$\r$\n"
-            FileClose $0
-        SectionEnd
-        Section /o "Signal Peptide & Transmembrane Topology (160 MB)" SecTool_protein_topology
-            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
-            FileSeek $0 0 END
-            FileWrite $0 "protein-topology$\r$\n"
             FileClose $0
         SectionEnd
         Section /o "Volcano & MA Plot Studio (180 MB)" SecTool_volcano_plot
@@ -305,7 +329,7 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
     SectionGroupEnd
 
     SectionGroup "3D Structure & GROMACS MD" SecCat_structure
-        Section /o "3D Structure RMSD & Kabsch Superposition (200 MB)" SecTool_structure_rmsd
+        Section /o "3D Structure RMSD & Design Self-Consistency (165 MB)" SecTool_structure_rmsd
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "structure-rmsd$\r$\n"
@@ -347,7 +371,7 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "gromacs-ligand-prep$\r$\n"
             FileClose $0
         SectionEnd
-        Section /o "GROMACS MD Stability & Trajectory Analysis (420 MB)" SecTool_gromacs_stability
+        Section /o "GROMACS MD Stability, H-Bonds & Contacts (320 MB)" SecTool_gromacs_stability
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "gromacs-stability$\r$\n"
@@ -383,6 +407,12 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "prodigy-affinity$\r$\n"
             FileClose $0
         SectionEnd
+        Section /o "PROPKA3 Enzyme pKa & Protonation Predictor (185 MB)" SecTool_propka_pka
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "propka-pka$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "Ramachandran & Backbone Geometry QC (200 MB)" SecTool_ramachandran_qc
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
@@ -404,10 +434,22 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "abnumber-cdr$\r$\n"
             FileClose $0
         SectionEnd
+        Section /o "Antibody HLT Framework Prep (240 MB)" SecTool_antibody_hlt_prep
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "antibody-hlt-prep$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "AntiFold Antibody Inverse Folding (2600 MB + 0 GB DB)" SecTool_antifold
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "antifold$\r$\n"
+            FileClose $0
+        SectionEnd
+        Section /o "Enzyme Active-Site & Theozyme Geometry QC (160 MB)" SecTool_enzyme_active_site_qc
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "enzyme-active-site-qc$\r$\n"
             FileClose $0
         SectionEnd
         Section /o "LigandMPNN Pocket & Enzyme Design (2400 MB + 0 GB DB)" SecTool_ligandmpnn
@@ -432,6 +474,12 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END
             FileWrite $0 "rfdiffusion-aa$\r$\n"
+            FileClose $0
+        SectionEnd
+        Section /o "RFdiffusion3 All-Atom Designer (RFD3) (3800 MB + 2 GB DB)" SecTool_rfdiffusion3
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "rfdiffusion3$\r$\n"
             FileClose $0
         SectionEnd
         Section /o "ThermoMPNN Stability (ddG) (3200 MB + 0 GB DB)" SecTool_thermompnn

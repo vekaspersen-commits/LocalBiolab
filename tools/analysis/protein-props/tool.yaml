@@ -1,12 +1,12 @@
 schema_version: "1.0"
 id: protein-props
-name: Protein Physicochemical Properties
-version: "1.0.0"
+name: Protein Sequence Profiler (Props, Solubility & Topology)
+version: "1.1.0"
 category: analysis
 description:
-  summary: Computes molecular weight (Da/kDa), theoretical isoelectric point (pI), net charge at chosen pH, GRAVY hydropathy, extinction coefficients at 280 nm, predicted transmembrane helices, and a Kyte-Doolittle hydropathy plot.
-  when_to_use: Use before protein purification, SDS-PAGE gels, NanoDrop concentration checks, or expression engineering to predict pI, solubility cues, and absorbance (A280) of your protein variants.
-  citation: "Kyte & Doolittle, J. Mol. Biol. 1982; Gasteiger et al., Proteomics Handbook 2005 (ProtParam)"
+  summary: Computes molecular weight (Da/kDa), theoretical pI, net charge at chosen pH, GRAVY hydropathy, extinction coefficients at 280 nm, E. coli intrinsic solubility & aggregation patches, Sec signal peptides, and transmembrane alpha-helix topology in a single profiler.
+  when_to_use: Use after translation or protein structure/sequence fetching before purification, solubility optimization, or wet-lab expression to screen pI, A280, aggregation-prone regions, signal peptides, and transmembrane domains.
+  citation: "Kyte & Doolittle, J. Mol. Biol. 1982; Gasteiger et al., ProtParam 2005; von Heijne 1986"
   docs_url: "https://web.expasy.org/protparam/protparam-doc.html"
 ports:
   inputs:
@@ -17,19 +17,19 @@ ports:
       required: true
   outputs:
     - name: properties_table
-      label: Physicochemical Properties (TSV)
+      label: Protein Properties, Solubility & Topology (TSV)
       type: table.tsv
       cardinality: single
       required: true
       filename: protein_properties.tsv
     - name: hydropathy_plot
-      label: Kyte-Doolittle Hydropathy Plot (PNG)
+      label: Hydropathy, TM & Solubility Profile (PNG)
       type: image.png
       cardinality: single
       required: true
       filename: kyte_doolittle_hydropathy.png
     - name: summary_report
-      label: Properties Summary (JSON)
+      label: Protein Profiler Summary (JSON)
       type: report.json
       cardinality: single
       required: true
@@ -43,12 +43,33 @@ parameters:
     max: 14.0
     help: Buffer pH at which to calculate the protein's net electrostatic charge (physiological/PBS pH = 7.4).
   - name: hydropathy_window
-    label: Hydropathy Window Size (aa)
+    label: Hydropathy & TM Window Size (aa)
     type: integer
     default: 19
     min: 5
     max: 35
-    help: Odd sliding-window width in amino acids for Kyte-Doolittle hydrophobicity smoothing (19 aa highlights membrane-spanning alpha helices; 9 aa highlights surface loops).
+    help: Sliding-window width in amino acids for Kyte-Doolittle hydropathy and transmembrane helix detection (19 aa is standard for TM helices).
+  - name: tm_hydropathy_cutoff
+    label: Transmembrane Hydropathy Cutoff
+    type: number
+    default: 1.6
+    min: 0.5
+    max: 3.0
+    help: Mean Kyte-Doolittle hydropathy threshold (+1.6 default) for calling a transmembrane alpha-helix segment (>= 15 aa).
+  - name: sp_max_length
+    label: N-Terminal Signal Peptide Search Window (aa)
+    type: integer
+    default: 40
+    min: 20
+    max: 70
+    help: Maximum N-terminal length scanned for cationic n-region, hydrophobic h-region, and von Heijne (-3, -1) signal peptidase cleavage motif.
+  - name: solubility_cutoff
+    label: Aggregation-Prone Solubility Cutoff
+    type: number
+    default: -1.0
+    min: -2.0
+    max: 0.5
+    help: Local intrinsic solubility score threshold below which a >=4-aa stretch is flagged as an aggregation-prone patch.
 backends:
   local:
     env:
@@ -56,6 +77,7 @@ backends:
       platforms: ["linux-64"]
       dependencies:
         python: "3.12.*"
+        numpy: ">=1.26"
         matplotlib: ">=3.8"
     command:
       - "python"
@@ -70,17 +92,20 @@ backends:
       - "{outputs.summary_report}"
       - "--ph={params.ph}"
       - "--window={params.hydropathy_window}"
+      - "--tm-cutoff={params.tm_hydropathy_cutoff}"
+      - "--sp-max={params.sp_max_length}"
+      - "--sol-cutoff={params.solubility_cutoff}"
     requirements:
       cpu_cores:
         min: 1
         recommended: 1
         supports_multithreading: false
       ram_gb:
-        min: 0.2
-        recommended: 0.5
+        min: 0.25
+        recommended: 0.75
       gpu:
         mode: none
         vram_gb: 0
-      env_size_mb: 160
+      env_size_mb: 165
       db_size_gb: 0
 license: MIT

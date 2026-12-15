@@ -151,7 +151,7 @@ def main() -> int:
     parser.add_argument("--hotspots", default="")
     parser.add_argument("--num-designs", type=int, default=2)
     parser.add_argument("--diffuser-t", type=int, default=50)
-    parser.add_argument("--compute-device", default="auto", choices=["auto", "gpu", "cpu"])
+    parser.add_argument("--compute-device", default="gpu", choices=["gpu", "auto", "cpu"])
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
@@ -202,9 +202,18 @@ def main() -> int:
         if hotspots_arg:
             cmd.append(f"ppi.hotspot_res={hotspots_arg}")
 
-        actual_device = "cpu" if args.compute_device == "cpu" else "auto"
+        actual_device = "cpu" if args.compute_device == "cpu" else "gpu"
         res = subprocess.run(cmd, cwd=repo_dir, env=env, capture_output=True, text=True)
-        if res.returncode != 0 and args.compute_device == "auto":
+        err_lower = f"{res.stderr}\n{res.stdout}".lower()
+        gpu_err = any(
+            tok in err_lower
+            for tok in ("cuda", "no kernel image", "not compatible", "cublas", "cudnn", "out of memory")
+        )
+        if res.returncode != 0 and (args.compute_device == "auto" or (args.compute_device == "gpu" and gpu_err)):
+            print(
+                "[rfantibody] GPU/CUDA unavailable or unsupported on host; falling back to CPU.",
+                file=sys.stderr,
+            )
             env_cpu = dict(env)
             env_cpu["CUDA_VISIBLE_DEVICES"] = ""
             res_cpu = subprocess.run(cmd, cwd=repo_dir, env=env_cpu, capture_output=True, text=True)
@@ -213,13 +222,13 @@ def main() -> int:
                 actual_device = "cpu (fallback)"
             else:
                 raise RuntimeError(
-                    f"RFantibody failed on both auto and CPU fallback.\n"
-                    f"AUTO STDERR:\n{res.stderr}\nCPU STDERR:\n{res_cpu.stderr}"
+                    "RFantibody failed on both GPU and CPU fallback.\n"
+                    f"GPU STDERR:\n{res.stderr[-1800:]}\nCPU STDERR:\n{res_cpu.stderr[-1800:]}"
                 )
         elif res.returncode != 0:
             raise RuntimeError(
                 f"RFantibody failed (exit {res.returncode}):\n"
-                f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+                f"STDOUT:\n{res.stdout[-1200:]}\nSTDERR:\n{res.stderr[-1800:]}"
             )
 
         pdb_designs = sorted(out_dir.glob("ab_design_*.pdb"))

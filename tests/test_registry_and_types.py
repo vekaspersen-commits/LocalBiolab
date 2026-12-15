@@ -25,6 +25,7 @@ class RegistryAndTypesTests(unittest.TestCase):
             [
                 "abnumber-cdr",
                 "alphafold-db-fetch",
+                "antibody-hlt-prep",
                 "antifold",
                 "autodock-gpu",
                 "autodock-prep",
@@ -32,6 +33,7 @@ class RegistryAndTypesTests(unittest.TestCase):
                 "bcftools-call",
                 "blast-dna",
                 "boltz-cofold",
+                "catapro-kinetics",
                 "cd-hit",
                 "codon-optimize",
                 "crispr-grna-finder",
@@ -41,6 +43,7 @@ class RegistryAndTypesTests(unittest.TestCase):
                 "dna-revcomp",
                 "dna-translate",
                 "dssp-secstruct",
+                "enzyme-active-site-qc",
                 "enzyme-kinetics-assay",
                 "fastp-qc",
                 "foldseek-search",
@@ -61,8 +64,9 @@ class RegistryAndTypesTests(unittest.TestCase):
                 "minimap2-align",
                 "mmseqs2-search",
                 "motif-scan",
-                "msa-consensus-logo",
+                "mrna-stability-design",
                 "muscle-align",
+                "mutagenesis-primer-design",
                 "ncbi-entrez-fetch",
                 "openfold3",
                 "openmm-relax",
@@ -76,16 +80,20 @@ class RegistryAndTypesTests(unittest.TestCase):
                 "plasmid-map",
                 "plip-interactions",
                 "primer-design",
+                "prodigal-orf-predict",
                 "prodigy-affinity",
+                "promoter-terminator-scan",
+                "propka-pka",
                 "protein-props",
-                "protein-solubility",
-                "protein-topology",
                 "proteinmpnn",
                 "ramachandran-qc",
                 "rcsb-pdb-fetch",
                 "restriction-digest",
                 "rfantibody",
                 "rfdiffusion-aa",
+                "rfdiffusion3",
+                "rna-alifold",
+                "rna-duplex-hybrid",
                 "rnaseq-quant",
                 "samtools-bam",
                 "sanger-verify",
@@ -240,6 +248,22 @@ class RegistryAndTypesTests(unittest.TestCase):
             imp_mod.detect_bio_file_type_from_bytes("calls.vcf", b"##fileformat=VCFv4.2\n"),
             "variants_vcf",
         )
+        self.assertEqual(
+            imp_mod.detect_bio_file_type_from_bytes("trajectory_bundle.tar.gz", b"\x1f\x8b"),
+            "md_trajectory_bundle",
+        )
+        self.assertEqual(
+            imp_mod.detect_bio_file_type_from_bytes("system_bundle.tar.gz", b"\x1f\x8b"),
+            "md_system_bundle",
+        )
+        self.assertEqual(
+            imp_mod.detect_bio_file_type_from_bytes("ligand_bundle.tar.gz", b"\x1f\x8b"),
+            "md_ligand_bundle",
+        )
+        self.assertEqual(
+            imp_mod.detect_bio_file_type_from_bytes("report.html", b"<html></html>"),
+            "report_html",
+        )
 
     def test_cross_tool_chaining_compatibility_and_tsv_schemas(self) -> None:
         import importlib.util
@@ -273,9 +297,9 @@ class RegistryAndTypesTests(unittest.TestCase):
         check_edge("mmseqs2-search", "rep_sequences", "openfold3", "sequence", {"sequence_type": "protein"})
         check_edge("mmseqs2-search", "rep_sequences", "protein-props", "sequences", {"sequence_type": "protein"})
         check_edge("mmseqs2-search", "rep_sequences", "dna-translate", "dna_sequences", {"sequence_type": "dna"})
-        check_edge("msa-consensus-logo", "consensus_fasta", "jackhmmer", "query", {"sequence_type": "protein"})
-        check_edge("msa-consensus-logo", "consensus_fasta", "openfold3", "sequence", {"sequence_type": "protein"})
-        check_edge("msa-consensus-logo", "consensus_fasta", "primer-design", "template_dna", {"sequence_type": "dna"})
+        check_edge("shannon-entropy", "consensus_fasta", "jackhmmer", "query", {"sequence_type": "protein"})
+        check_edge("shannon-entropy", "consensus_fasta", "openfold3", "sequence", {"sequence_type": "protein"})
+        check_edge("shannon-entropy", "consensus_fasta", "primer-design", "template_dna", {"sequence_type": "dna"})
 
         # NGS & DNA alignment chains
         check_edge("fastp-qc", "trimmed_reads", "minimap2-align", "reads")

@@ -14,6 +14,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
+
 _MUT_RE = re.compile(r"^([A-Za-z])(\d+)([A-Za-z])$")
 _AA_ORDER = list("ACDEFGHIKLMNPQRSTVWY")
 
@@ -420,29 +426,72 @@ def _render_heatmap(
         if ri is not None and ci is not None:
             grid[ri, ci] = float(r["ddg"])
 
-    fig_w = min(22.0, max(9.0, 0.09 * len(positions) + 2.5))
-    fig, ax = plt.subplots(figsize=(fig_w, 5.4), dpi=300)
+    hm_p = Path(heatmap_out).resolve()
+    hm_p.parent.mkdir(parents=True, exist_ok=True)
+    # Export site-saturation matrix sidecar TSV for standalone reproduction
+    ddg_lines = ["\t".join(["mut_aa"] + [str(p) for p in positions])]
+    for ri, aa in enumerate(_AA_ORDER):
+        vals = "\t".join("nan" if np.isnan(grid[ri, ci]) else f"{grid[ri, ci]:.4f}" for ci in range(len(positions)))
+        ddg_lines.append(f"{aa}\t{vals}")
+    (hm_p.parent / "ddg_matrix.tsv").write_text("\n".join(ddg_lines) + "\n", encoding="utf-8")
+
+    apply_publication_style(despine=False, grid_axis=None)
+    fig_w = min(22.0, max(9.2, 0.09 * len(positions) + 2.6))
+    fig, ax = plt.subplots(figsize=(fig_w, 5.6), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=False, grid_axis=None, ax=ax)
     cmap = plt.get_cmap("coolwarm").copy()
     cmap.set_bad("#3a424d")
     im = ax.imshow(grid, aspect="auto", cmap=cmap, vmin=-2.5, vmax=2.5, interpolation="nearest")
     ax.set_yticks(range(len(_AA_ORDER)))
-    ax.set_yticklabels(_AA_ORDER, fontsize=8.5, fontweight="bold")
+    ax.set_yticklabels(_AA_ORDER, fontsize=8.8, fontweight="bold")
     step = max(1, len(positions) // 18)
     xticks = list(range(0, len(positions), step))
     ax.set_xticks(xticks)
-    ax.set_xticklabels([str(positions[i]) for i in xticks], fontsize=8)
-    ax.set_xlabel(f"Residue Position (Chain {chain})", fontsize=10)
-    ax.set_ylabel("Mutant Amino Acid", fontsize=10)
+    ax.set_xticklabels([str(positions[i]) for i in xticks], fontsize=8.5)
+    ax.set_xlabel(f"Residue Position (Chain {chain})", fontsize=11.0, fontweight="bold")
+    ax.set_ylabel("Mutant Amino Acid", fontsize=11.0, fontweight="bold")
     n_locked = len([p for p in positions if p in protected_positions])
     title = "ThermoMPNN Site-Saturation Stability Landscape (ddG, kcal/mol)"
     if n_locked > 0:
         title += f" — {n_locked} Conserved/Coupled Pos Locked (Gray)"
-    ax.set_title(title, fontsize=11.5, fontweight="bold")
+    ax.set_title(title, fontsize=12.0, fontweight="bold", pad=10)
     cbar = fig.colorbar(im, ax=ax, shrink=0.88, pad=0.02)
-    cbar.set_label("ddG (kcal/mol; negative = stabilizing)", fontsize=9)
-    fig.tight_layout()
-    fig.savefig(heatmap_out, dpi=300, bbox_inches="tight")
-    plt.close(fig)
+    cbar.set_label(r"$\Delta\Delta G$ (kcal/mol; negative = stabilizing)", fontsize=9.5, fontweight="bold")
+
+    tmpnn_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the ThermoMPNN Site-Saturation ddG Heatmap."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+lines = (HERE / "ddg_matrix.tsv").read_text(encoding="utf-8").splitlines()
+positions = [int(x) for x in lines[0].split("\\t")[1:]]
+aas, rows_m = [], []
+for ln in lines[1:]:
+    parts = ln.split("\\t")
+    aas.append(parts[0])
+    rows_m.append([float(v) if v != "nan" else np.nan for v in parts[1:]])
+grid = np.array(rows_m, dtype=float)
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(min(22.0, max(9.2, 0.09 * len(positions) + 2.6)), 5.6), dpi=300, facecolor="#FFFFFF")
+cmap = plt.get_cmap("coolwarm").copy()
+cmap.set_bad("#3a424d")
+im = ax.imshow(grid, aspect="auto", cmap=cmap, vmin=-2.5, vmax=2.5, interpolation="nearest")
+ax.set_yticks(range(len(aas))); ax.set_yticklabels(aas, fontsize=8.8, fontweight="bold")
+step = max(1, len(positions) // 18)
+xticks = list(range(0, len(positions), step))
+ax.set_xticks(xticks); ax.set_xticklabels([str(positions[i]) for i in xticks], fontsize=8.5)
+ax.set_xlabel("Residue Position (Chain {chain})", fontsize=11.0, fontweight="bold")
+ax.set_ylabel("Mutant Amino Acid", fontsize=11.0, fontweight="bold")
+ax.set_title({title!r}, fontsize=12.0, fontweight="bold", pad=10)
+cbar = fig.colorbar(im, ax=ax, shrink=0.88, pad=0.02)
+cbar.set_label(r"$\\Delta\\Delta G$ (kcal/mol; negative = stabilizing)", fontsize=9.5, fontweight="bold")
+fig.savefig(HERE / {hm_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {hm_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, hm_p, script_code=tmpnn_script, close=True)
 
 
 def main() -> int:
@@ -450,7 +499,7 @@ def main() -> int:
     parser.add_argument("--pdb", required=True)
     parser.add_argument("--chain", default="A")
     parser.add_argument("--cutoff", type=float, default=-0.5)
-    parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
+    parser.add_argument("--device", choices=["cuda", "auto", "cpu"], default="cuda")
     parser.add_argument("--shannon-tsv", default="")
     parser.add_argument("--dca-tsv", default="")
     parser.add_argument("--pocket-tsv", default="")
@@ -514,9 +563,9 @@ def main() -> int:
             str(out_dir),
         ]
         res = subprocess.run(cmd, cwd=repo_dir, env=env, shell=False, capture_output=True, text=True)
-        if res.returncode != 0 and args.device == "auto" and "CUDA_VISIBLE_DEVICES" not in env:
+        if res.returncode != 0 and args.device in ("auto", "cuda") and "CUDA_VISIBLE_DEVICES" not in env:
             err_text = f"{res.stderr}\n{res.stdout}".lower()
-            if any(tok in err_text for tok in ("cuda", "no kernel image", "cublas", "cudnn", "out of memory")):
+            if any(tok in err_text for tok in ("cuda", "no kernel image", "not compatible", "cublas", "cudnn", "out of memory")):
                 print("CUDA inference failed on this GPU; retrying ThermoMPNN on CPU...", file=sys.stderr)
                 cpu_env = dict(env)
                 cpu_env["CUDA_VISIBLE_DEVICES"] = ""

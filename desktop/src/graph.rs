@@ -1,11 +1,11 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use eframe::egui::{
-    self, emath::TSTransform, epaint::PathShape, layers::ShapeIdx, pos2, vec2, Align, Color32,
-    CornerRadius, FontFamily, FontId, Id, Layout, Margin, Painter, PointerButton, Pos2, Rect,
-    RichText, Shape, Stroke, Style, TextStyle, Ui, Vec2,
+    self, emath::TSTransform, epaint::PathShape, layers::ShapeIdx, pos2, vec2, Align,
+    Color32, CornerRadius, FontFamily, FontId, Id, LayerId, Layout, Margin, Order, Painter,
+    PointerButton, Pos2, Rect, RichText, Shape, Stroke, Style, TextStyle, Ui, Vec2,
 };
 use egui_snarl::{
     ui::{AnyPins, BackgroundPattern, PinInfo, PinWireInfo, SnarlPin, SnarlStyle, SnarlViewer},
@@ -62,6 +62,26 @@ pub fn default_parameters(tool: &ToolSummary) -> Map<String, Value> {
     let mut map = Map::new();
     for p in &tool.manifest.parameters {
         map.insert(p.name.clone(), p.default.clone());
+    }
+    map
+}
+
+pub fn blank_new_node_parameters(tool: &ToolSummary) -> Map<String, Value> {
+    let mut map = Map::new();
+    for p in &tool.manifest.parameters {
+        if p.param_type == "string" {
+            let keep_auto = p
+                .default
+                .as_str()
+                .map_or(false, |s| s.eq_ignore_ascii_case("auto"));
+            if keep_auto {
+                map.insert(p.name.clone(), p.default.clone());
+            } else {
+                map.insert(p.name.clone(), Value::String(String::new()));
+            }
+        } else {
+            map.insert(p.name.clone(), p.default.clone());
+        }
     }
     map
 }
@@ -475,10 +495,159 @@ struct CapturedPin {
     dragging: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DragOrigin {
+    Out(OutPinId),
+    In(InPinId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DragSnapTarget {
+    In(InPinId),
+    Out(OutPinId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragPinState {
+    Normal,
+    Origin,
+    CompatibleTarget,
+    SnappedTarget,
+    Incompatible,
+}
+
 #[derive(Clone, Copy)]
 enum PinRef {
     In(InPinId),
     Out(OutPinId),
+}
+
+/// Return true if adding edge `from -> to` would form a self-loop or directed cycle.
+pub fn would_create_cycle(snarl: &Snarl<BioNode>, from: NodeId, to: NodeId) -> bool {
+    if from == to {
+        return true;
+    }
+    let mut visited: HashSet<NodeId> = HashSet::new();
+    let mut queue: VecDeque<NodeId> = VecDeque::new();
+    visited.insert(to);
+    queue.push_back(to);
+    while let Some(cur) = queue.pop_front() {
+        for (out_pin, in_pin) in snarl.wires() {
+            if out_pin.node == cur {
+                if in_pin.node == from {
+                    return true;
+                }
+                if visited.insert(in_pin.node) {
+                    queue.push_back(in_pin.node);
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Validate directed wire compatibility (cycle-free + semantic biological port type/cardinality).
+pub fn check_pin_compatibility(
+    snarl: &Snarl<BioNode>,
+    out_pin: OutPinId,
+    in_pin: InPinId,
+) -> Result<(), String> {
+    if out_pin.node == in_pin.node {
+        return Err("A node cannot connect to itself.".to_string());
+    }
+    if would_create_cycle(snarl, out_pin.node, in_pin.node) {
+        return Err("Connection would create a cycle in the pipeline.".to_string());
+    }
+    let Some(src_node) = snarl.get_node(out_pin.node) else {
+        return Err("Source node not found.".to_string());
+    };
+    let Some(dst_node) = snarl.get_node(in_pin.node) else {
+        return Err("Target node not found.".to_string());
+    };
+    let Some(out_port) = src_node.tool.manifest.ports.outputs.get(out_pin.output) else {
+        return Err("Invalid source output port.".to_string());
+    };
+    let Some(in_port) = dst_node.tool.manifest.ports.inputs.get(in_pin.input) else {
+        return Err("Invalid target input port.".to_string());
+    };
+    let src_type = resolve_output_port_type(out_port, &src_node.parameters);
+    is_port_compatible(
+        &src_type,
+        &in_port.port_type,
+        &out_port.cardinality,
+        &in_port.cardinality,
+    )
+}
+
+fn find_magnetic_snap_target(
+    snarl: &Snarl<BioNode>,
+    origin: DragOrigin,
+    pointer_graph: Pos2,
+    in_pins: &HashMap<InPinId, CapturedPin>,
+    out_pins: &HashMap<OutPinId, CapturedPin>,
+    max_dist: f32,
+) -> (Option<(DragSnapTarget, Pos2)>, Option<(Pos2, String)>) {
+    let mut best_compat: Option<(f32, DragSnapTarget, Pos2)> = None;
+    let mut best_incompat: Option<(f32, Pos2, String)> = None;
+
+    match origin {
+        DragOrigin::Out(out_id) => {
+            let mut candidates: Vec<(InPinId, CapturedPin)> =
+                in_pins.iter().map(|(&id, &p)| (id, p)).collect();
+            candidates.sort_by_key(|(id, _)| (id.node, id.input));
+            for (in_id, pin) in candidates {
+                let d = pointer_graph.distance(pin.pos);
+                if d > max_dist {
+                    continue;
+                }
+                match check_pin_compatibility(snarl, out_id, in_id) {
+                    Ok(()) => {
+                        if best_compat.map_or(true, |(bd, _, _)| d < bd) {
+                            best_compat = Some((d, DragSnapTarget::In(in_id), pin.pos));
+                        }
+                    }
+                    Err(reason) if d <= max_dist * 0.85 => {
+                        if best_incompat.as_ref().map_or(true, |(bd, _, _)| d < *bd) {
+                            best_incompat = Some((d, pin.pos, reason));
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        DragOrigin::In(in_id) => {
+            let mut candidates: Vec<(OutPinId, CapturedPin)> =
+                out_pins.iter().map(|(&id, &p)| (id, p)).collect();
+            candidates.sort_by_key(|(id, _)| (id.node, id.output));
+            for (out_id, pin) in candidates {
+                let d = pointer_graph.distance(pin.pos);
+                if d > max_dist {
+                    continue;
+                }
+                match check_pin_compatibility(snarl, out_id, in_id) {
+                    Ok(()) => {
+                        if best_compat.map_or(true, |(bd, _, _)| d < bd) {
+                            best_compat = Some((d, DragSnapTarget::Out(out_id), pin.pos));
+                        }
+                    }
+                    Err(reason) if d <= max_dist * 0.85 => {
+                        if best_incompat.as_ref().map_or(true, |(bd, _, _)| d < *bd) {
+                            best_incompat = Some((d, pin.pos, reason));
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+
+    if let Some((_, target, pos)) = best_compat {
+        (Some((target, pos)), None)
+    } else if let Some((_, pos, reason)) = best_incompat {
+        (None, Some((pos, reason)))
+    } else {
+        (None, None)
+    }
 }
 
 struct GraphFrameCapture {
@@ -490,6 +659,8 @@ struct GraphFrameCapture {
     out_pins: HashMap<OutPinId, CapturedPin>,
     side_hints: HashMap<(OutPinId, InPinId), bool>,
     routed_wires: Vec<(OutPinId, InPinId, Color32, Vec<Pos2>)>,
+    prev_drag: Option<DragOrigin>,
+    prev_snap: Option<(DragOrigin, DragSnapTarget)>,
 }
 
 impl Default for GraphFrameCapture {
@@ -503,6 +674,8 @@ impl Default for GraphFrameCapture {
             out_pins: HashMap::new(),
             side_hints: HashMap::new(),
             routed_wires: Vec::new(),
+            prev_drag: None,
+            prev_snap: None,
         }
     }
 }
@@ -511,39 +684,110 @@ struct BioPin {
     info: PinInfo,
     pin_ref: PinRef,
     drag_id: Id,
+    connected: bool,
+    drag_state: DragPinState,
+    bg_surface: Color32,
     capture: Rc<RefCell<GraphFrameCapture>>,
 }
 
 impl SnarlPin for BioPin {
     fn pin_rect(&self, x: f32, y0: f32, y1: f32, size: f32) -> Rect {
-        self.info.pin_rect(x, y0, y1, size)
+        let y = (y0 + y1) * 0.5;
+        Rect::from_center_size(pos2(x, y), vec2(size * 2.1, size * 2.1))
     }
 
     fn draw(
-        self,
+        mut self,
         snarl_style: &SnarlStyle,
         style: &Style,
         rect: Rect,
         painter: &Painter,
     ) -> PinWireInfo {
-        let color = self.info.wire_color.unwrap_or_else(|| self.info.get_fill(snarl_style, style));
+        let base_color = self
+            .info
+            .wire_color
+            .unwrap_or_else(|| self.info.get_fill(snarl_style, style));
         let dragging = painter.ctx().is_being_dragged(self.drag_id);
         let entry = CapturedPin {
             pos: rect.center(),
-            color,
+            color: base_color,
             dragging,
         };
-        let mut cap = self.capture.borrow_mut();
-        match self.pin_ref {
-            PinRef::In(id) => {
-                cap.in_pins.insert(id, entry);
-            }
-            PinRef::Out(id) => {
-                cap.out_pins.insert(id, entry);
+        {
+            let mut cap = self.capture.borrow_mut();
+            match self.pin_ref {
+                PinRef::In(id) => {
+                    cap.in_pins.insert(id, entry);
+                }
+                PinRef::Out(id) => {
+                    cap.out_pins.insert(id, entry);
+                }
             }
         }
-        drop(cap);
-        self.info.draw(snarl_style, style, rect, painter)
+
+        let visual_rect = Rect::from_center_size(rect.center(), rect.size() * 0.48);
+        let r_base = visual_rect.width().min(visual_rect.height()) * 0.5;
+        let effective_color = if self.drag_state == DragPinState::Incompatible {
+            with_alpha(base_color, 72)
+        } else {
+            base_color
+        };
+
+        match self.drag_state {
+            DragPinState::Origin => {
+                painter.circle_stroke(
+                    visual_rect.center(),
+                    r_base + 3.2 * CRISP_SCALE,
+                    Stroke::new(1.5 * CRISP_SCALE, with_alpha(base_color, 190)),
+                );
+            }
+            DragPinState::CompatibleTarget => {
+                painter.circle_filled(
+                    visual_rect.center(),
+                    r_base + 4.2 * CRISP_SCALE,
+                    with_alpha(base_color, 58),
+                );
+                painter.circle_stroke(
+                    visual_rect.center(),
+                    r_base + 2.6 * CRISP_SCALE,
+                    Stroke::new(1.25 * CRISP_SCALE, with_alpha(base_color, 210)),
+                );
+            }
+            DragPinState::SnappedTarget => {
+                painter.circle_filled(
+                    visual_rect.center(),
+                    r_base + 5.6 * CRISP_SCALE,
+                    with_alpha(base_color, 90),
+                );
+                painter.circle_stroke(
+                    visual_rect.center(),
+                    r_base + 3.4 * CRISP_SCALE,
+                    Stroke::new(2.0 * CRISP_SCALE, Color32::WHITE),
+                );
+            }
+            DragPinState::Normal | DragPinState::Incompatible => {}
+        }
+
+        self.info = if self.connected {
+            self.info
+                .with_fill(effective_color)
+                .with_stroke(Stroke::new(
+                    1.5 * CRISP_SCALE,
+                    if self.drag_state == DragPinState::Incompatible {
+                        with_alpha(self.bg_surface, 140)
+                    } else {
+                        self.bg_surface
+                    },
+                ))
+                .with_wire_color(base_color)
+        } else {
+            self.info
+                .with_fill(self.bg_surface)
+                .with_stroke(Stroke::new(2.0 * CRISP_SCALE, effective_color))
+                .with_wire_color(base_color)
+        };
+
+        self.info.draw(snarl_style, style, visual_rect, painter)
     }
 }
 
@@ -551,6 +795,7 @@ fn with_alpha(c: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 
+#[cfg(test)]
 fn segment_intersects_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
@@ -618,26 +863,43 @@ fn direct_wire_points(from: Pos2, to: Pos2) -> Vec<Pos2> {
     if !from.x.is_finite() || !from.y.is_finite() || !to.x.is_finite() || !to.y.is_finite() {
         return Vec::new();
     }
-    let dx = (to.x - from.x).abs();
-    let dy = (to.y - from.y).abs();
-    let handle = safe_clamp(
-        dx * 0.46 + dy * 0.14,
-        24.0 * CRISP_SCALE,
-        140.0 * CRISP_SCALE,
-    );
-    let steps = ((dx + dy) / (12.0 * CRISP_SCALE)).round().clamp(16.0, 40.0) as usize;
+    let dy = to.y - from.y;
+    let abs_dy = dy.abs();
+    let (c1, c2, total_dx) = if to.x >= from.x {
+        let dx = to.x - from.x;
+        let handle = safe_clamp(
+            dx * 0.50 + (abs_dy * 0.12).min(48.0 * CRISP_SCALE),
+            32.0 * CRISP_SCALE,
+            180.0 * CRISP_SCALE,
+        );
+        (pos2(from.x + handle, from.y), pos2(to.x - handle, to.y), dx)
+    } else {
+        let dx = from.x - to.x;
+        let h_ext = safe_clamp(
+            dx * 0.35 + 48.0 * CRISP_SCALE,
+            48.0 * CRISP_SCALE,
+            160.0 * CRISP_SCALE,
+        );
+        let v_lift = if abs_dy < 80.0 * CRISP_SCALE {
+            72.0 * CRISP_SCALE * if dy >= 0.0 { 1.0 } else { -1.0 }
+        } else {
+            0.0
+        };
+        (
+            pos2(from.x + h_ext, from.y + v_lift * 0.35),
+            pos2(to.x - h_ext, to.y - v_lift * 0.35),
+            dx,
+        )
+    };
+    let steps = ((total_dx + abs_dy) / (10.0 * CRISP_SCALE))
+        .round()
+        .clamp(20.0, 44.0) as usize;
     let mut pts = Vec::with_capacity(steps + 1);
-    sample_cubic_span(
-        &mut pts,
-        from,
-        pos2(from.x + handle, from.y),
-        pos2(to.x - handle, to.y),
-        to,
-        steps,
-    );
+    sample_cubic_span(&mut pts, from, c1, c2, to, steps);
     pts
 }
 
+#[cfg(test)]
 fn cmp_rect(a: &Rect, b: &Rect) -> std::cmp::Ordering {
     a.min
         .x
@@ -647,6 +909,7 @@ fn cmp_rect(a: &Rect, b: &Rect) -> std::cmp::Ordering {
         .then_with(|| a.max.y.total_cmp(&b.max.y))
 }
 
+#[cfg(test)]
 fn build_obstacle_islands(
     node_rects: &HashMap<NodeId, Rect>,
     exclude_a: NodeId,
@@ -692,6 +955,7 @@ fn build_obstacle_islands(
     islands
 }
 
+#[cfg(test)]
 fn first_hit_obstacle(pts: &[Pos2], obstacles: &[Rect]) -> Option<Rect> {
     let mut best: Option<Rect> = None;
     for win in pts.windows(2) {
@@ -725,6 +989,7 @@ pub fn route_wire_points(
     route_wire_points_with_hint(from, to, src_node, dst_node, lane_idx, node_rects, None).0
 }
 
+#[cfg(test)]
 pub fn route_wire_points_with_hint(
     from: Pos2,
     to: Pos2,
@@ -882,6 +1147,7 @@ pub fn route_wire_points_with_hint(
     (sample_rounded_corridor(&corners, 28.0 * CRISP_SCALE), None)
 }
 
+#[cfg(test)]
 fn sample_rounded_corridor(corners: &[Pos2], max_radius: f32) -> Vec<Pos2> {
     let mut dedup: Vec<Pos2> = Vec::with_capacity(corners.len());
     for &p in corners {
@@ -1131,33 +1397,16 @@ impl<'a> BioViewer<'a> {
         let mut wires: Vec<(OutPinId, InPinId)> = snarl.wires().collect();
         wires.sort_by_key(|&(o, i)| (o.node, o.output, i.node, i.input));
 
-        let mut next_hints: HashMap<(OutPinId, InPinId), bool> = HashMap::with_capacity(wires.len());
-        let mut lane_counts: HashMap<NodeId, usize> = HashMap::new();
         for (out_pin, in_pin) in wires {
             let (Some(&from_pin), Some(&to_pin)) =
                 (cap.out_pins.get(&out_pin), cap.in_pins.get(&in_pin))
             else {
                 continue;
             };
-            let lane = *lane_counts.entry(out_pin.node).or_insert(0);
-            *lane_counts.entry(out_pin.node).or_insert(0) += 1;
-            let key = (out_pin, in_pin);
-            let prev_hint = cap.side_hints.get(&key).copied();
-            let (pts, chosen_side) = route_wire_points_with_hint(
-                from_pin.pos,
-                to_pin.pos,
-                out_pin.node,
-                in_pin.node,
-                lane,
-                &cap.node_rects,
-                prev_hint,
-            );
-            if let Some(side) = chosen_side {
-                next_hints.insert(key, side);
-            }
+            let pts = direct_wire_points(from_pin.pos, to_pin.pos);
             cap.routed_wires.push((out_pin, in_pin, from_pin.color, pts));
         }
-        cap.side_hints = next_hints;
+        cap.side_hints.clear();
     }
 
     fn hovered_wire_at(ptr: Pos2, cap: &GraphFrameCapture) -> Option<(OutPinId, InPinId)> {
@@ -1190,8 +1439,23 @@ impl<'a> BioViewer<'a> {
             None
         };
 
-        let any_pin_dragging =
-            cap.out_pins.values().any(|p| p.dragging) || cap.in_pins.values().any(|p| p.dragging);
+        let mut active_drag: Option<(DragOrigin, Pos2, Color32)> = None;
+        for (&out_id, pin) in &cap.out_pins {
+            if pin.dragging {
+                active_drag = Some((DragOrigin::Out(out_id), pin.pos, pin.color));
+                break;
+            }
+        }
+        if active_drag.is_none() {
+            for (&in_id, pin) in &cap.in_pins {
+                if pin.dragging {
+                    active_drag = Some((DragOrigin::In(in_id), pin.pos, pin.color));
+                    break;
+                }
+            }
+        }
+
+        let any_pin_dragging = active_drag.is_some();
         let hovered_wire = if !any_pin_dragging {
             pointer_graph.and_then(|ptr| Self::hovered_wire_at(ptr, &cap))
         } else {
@@ -1206,11 +1470,9 @@ impl<'a> BioViewer<'a> {
         let casing_color = with_alpha(bg, 225);
         let has_selection = self.selected_node.is_some();
         let selected_node = *self.selected_node;
-        let time = ctx.input(|i| i.time);
 
         let mut tiered_wires: Vec<(u8, usize, bool, bool, bool)> =
             Vec::with_capacity(cap.routed_wires.len());
-        let mut any_running = false;
         for (idx, (out_pin, in_pin, _, pts)) in cap.routed_wires.iter().enumerate() {
             if pts.len() < 2 {
                 continue;
@@ -1227,9 +1489,6 @@ impl<'a> BioViewer<'a> {
                     .get_node(in_pin.node)
                     .and_then(|n| n.run_status.as_deref())
                     == Some("Running...");
-            if is_running {
-                any_running = true;
-            }
             let tier = if is_hovered {
                 2
             } else if is_selected || is_running {
@@ -1241,9 +1500,10 @@ impl<'a> BioViewer<'a> {
         }
         tiered_wires.sort_by_key(|&(tier, idx, _, _, _)| (tier, idx));
 
+        let mut hovered_cut_badge: Option<(OutPinId, InPinId, Pos2, Color32)> = None;
         let mut shapes = Vec::with_capacity(tiered_wires.len() * 4 + 8);
         for &(_tier, idx, is_hovered, is_selected, is_running) in &tiered_wires {
-            let (_out_pin, _in_pin, color, pts) = &cap.routed_wires[idx];
+            let (out_pin, in_pin, color, pts) = &cap.routed_wires[idx];
             let (alpha, width, halo): (u8, f32, Option<(f32, u8)>) = if is_hovered {
                 (
                     255,
@@ -1296,83 +1556,188 @@ impl<'a> BioViewer<'a> {
                         Stroke::new(chev_w, core_color),
                     ));
                 }
-            }
-
-            if is_running {
-                let phase = ((time * 0.55) + (idx as f64) * 0.17).fract() as f32;
-                if let Some((pulse_pos, _tan, _len)) = polyline_point_and_tangent_at(pts, phase) {
-                    shapes.push(Shape::circle_filled(
-                        pulse_pos,
-                        5.2 * CRISP_SCALE,
-                        with_alpha(*color, if dark { 72 } else { 56 }),
-                    ));
-                    shapes.push(Shape::circle_filled(
-                        pulse_pos,
-                        3.0 * CRISP_SCALE,
-                        with_alpha(*color, 255),
-                    ));
+                if is_hovered {
+                    hovered_cut_badge = Some((*out_pin, *in_pin, mid_pos, *color));
                 }
             }
-        }
-
-        // Active wire drag preview: dashed cubic Bézier + open cursor ring.
-        if let Some(ptr) = pointer_graph {
-            for (_out_id, pin) in &cap.out_pins {
-                if pin.dragging {
-                    let pts = direct_wire_points(pin.pos, ptr);
-                    if pts.len() >= 2 {
-                        append_dashed_polyline(
-                            &mut shapes,
-                            &pts,
-                            7.0 * CRISP_SCALE,
-                            5.0 * CRISP_SCALE,
-                            Stroke::new(2.2 * CRISP_SCALE, pin.color),
-                        );
-                        shapes.push(Shape::circle_stroke(
-                            ptr,
-                            4.5 * CRISP_SCALE,
-                            Stroke::new(1.6 * CRISP_SCALE, pin.color),
-                        ));
-                    }
-                }
-            }
-            for (_in_id, pin) in &cap.in_pins {
-                if pin.dragging {
-                    let pts = direct_wire_points(ptr, pin.pos);
-                    if pts.len() >= 2 {
-                        append_dashed_polyline(
-                            &mut shapes,
-                            &pts,
-                            7.0 * CRISP_SCALE,
-                            5.0 * CRISP_SCALE,
-                            Stroke::new(2.2 * CRISP_SCALE, pin.color),
-                        );
-                        shapes.push(Shape::circle_stroke(
-                            ptr,
-                            4.5 * CRISP_SCALE,
-                            Stroke::new(1.6 * CRISP_SCALE, pin.color),
-                        ));
-                    }
-                }
-            }
-        }
-
-        if any_running {
-            ctx.request_repaint();
         }
 
         if let (Some(painter), Some(slot)) = (&cap.painter, cap.wire_slot) {
             painter.set(slot, Shape::Vec(shapes));
         }
+
+        let fg_painter = ctx.layer_painter(LayerId::new(Order::Foreground, self.snarl_id.with("wire_fg")));
+
+        // Hovered wire cut badge (x) + port-to-port tooltip pill
+        let mut disconnect_target: Option<(OutPinId, InPinId)> = None;
+        if let Some((out_pin, in_pin, mid_graph, wire_col)) = hovered_cut_badge {
+            let mid_screen = to_global * mid_graph;
+            let badge_r = 10.0;
+            let ptr_screen = ctx.input(|i| i.pointer.latest_pos());
+            let near_badge = ptr_screen.map_or(false, |p| p.distance(mid_screen) <= badge_r + 4.0);
+            let badge_fill = if near_badge {
+                self.palette.error
+            } else {
+                self.palette.bg_panel
+            };
+            let badge_stroke_col = if near_badge { Color32::WHITE } else { wire_col };
+            fg_painter.circle(
+                mid_screen,
+                badge_r,
+                badge_fill,
+                Stroke::new(1.5_f32, badge_stroke_col),
+            );
+            let x_col = if near_badge { Color32::WHITE } else { self.palette.ink };
+            let r_x = 3.8;
+            fg_painter.line_segment(
+                [mid_screen - vec2(r_x, r_x), mid_screen + vec2(r_x, r_x)],
+                Stroke::new(1.6_f32, x_col),
+            );
+            fg_painter.line_segment(
+                [mid_screen + vec2(r_x, -r_x), mid_screen + vec2(-r_x, r_x)],
+                Stroke::new(1.6_f32, x_col),
+            );
+
+            if near_badge && ctx.input(|i| i.pointer.primary_clicked()) {
+                disconnect_target = Some((out_pin, in_pin));
+            }
+            if ctx.input(|i| i.pointer.secondary_clicked()) {
+                disconnect_target = Some((out_pin, in_pin));
+            }
+
+            if let (Some(src), Some(dst), Some(ptr_s)) =
+                (snarl.get_node(out_pin.node), snarl.get_node(in_pin.node), ptr_screen)
+            {
+                if let (Some(op), Some(ip)) = (
+                    src.tool.manifest.ports.outputs.get(out_pin.output),
+                    dst.tool.manifest.ports.inputs.get(in_pin.input),
+                ) {
+                    let pt = resolve_output_port_type(op, &src.parameters);
+                    let tip = format!(
+                        "{} -> {} ({pt})  •  Click × or Right-click to disconnect",
+                        op.label, ip.label
+                    );
+                    let galley = fg_painter.layout_no_wrap(
+                        tip,
+                        FontId::proportional(11.5),
+                        self.palette.ink,
+                    );
+                    let pad = vec2(10.0, 5.0);
+                    let tip_rect = Rect::from_min_size(
+                        ptr_s + vec2(14.0, -28.0),
+                        galley.size() + pad * 2.0,
+                    );
+                    fg_painter.rect(
+                        tip_rect,
+                        6.0,
+                        with_alpha(self.palette.bg_surface, 240),
+                        Stroke::new(1.0_f32, self.palette.border),
+                        egui::StrokeKind::Outside,
+                    );
+                    fg_painter.galley(tip_rect.min + pad, galley, self.palette.ink);
+                }
+            }
+        }
+
+        // Foreground active dragged wire + magnetic snap target + incompatible reason pill
+        let mut next_snap: Option<(DragOrigin, DragSnapTarget)> = None;
+        if let (Some((origin, src_pos, src_color)), Some(ptr)) = (active_drag, pointer_graph) {
+            let (snap_res, incompat_res) = find_magnetic_snap_target(
+                snarl,
+                origin,
+                ptr,
+                &cap.in_pins,
+                &cap.out_pins,
+                26.0 * CRISP_SCALE,
+            );
+            let mut drag_shapes: Vec<Shape> = Vec::new();
+            if let Some((snap_target, target_pos)) = snap_res {
+                next_snap = Some((origin, snap_target));
+                let pts = match origin {
+                    DragOrigin::Out(_) => direct_wire_points(src_pos, target_pos),
+                    DragOrigin::In(_) => direct_wire_points(target_pos, src_pos),
+                };
+                let screen_pts: Vec<Pos2> = pts.into_iter().map(|p| to_global * p).collect();
+                if screen_pts.len() >= 2 {
+                    drag_shapes.push(Shape::Path(PathShape::line(
+                        screen_pts.clone(),
+                        Stroke::new(6.0_f32, with_alpha(src_color, 70)),
+                    )));
+                    drag_shapes.push(Shape::Path(PathShape::line(
+                        screen_pts,
+                        Stroke::new(2.6_f32, src_color),
+                    )));
+                }
+                let tgt_screen = to_global * target_pos;
+                drag_shapes.push(Shape::circle_stroke(
+                    tgt_screen,
+                    9.5,
+                    Stroke::new(2.2_f32, Color32::WHITE),
+                ));
+            } else {
+                let (end_pos, wire_col, err_reason) = match &incompat_res {
+                    Some((bad_pos, reason)) => (*bad_pos, self.palette.error, Some(reason.as_str())),
+                    None => (ptr, src_color, None),
+                };
+                let pts = match origin {
+                    DragOrigin::Out(_) => direct_wire_points(src_pos, end_pos),
+                    DragOrigin::In(_) => direct_wire_points(end_pos, src_pos),
+                };
+                let screen_pts: Vec<Pos2> = pts.into_iter().map(|p| to_global * p).collect();
+                if screen_pts.len() >= 2 {
+                    append_dashed_polyline(
+                        &mut drag_shapes,
+                        &screen_pts,
+                        8.0,
+                        5.0,
+                        Stroke::new(2.4_f32, wire_col),
+                    );
+                }
+                let ptr_screen = to_global * end_pos;
+                drag_shapes.push(Shape::circle_stroke(
+                    ptr_screen,
+                    6.5,
+                    Stroke::new(2.0_f32, wire_col),
+                ));
+                if let Some(reason) = err_reason {
+                    let galley = fg_painter.layout(
+                        reason.to_string(),
+                        FontId::proportional(11.5),
+                        Color32::WHITE,
+                        280.0,
+                    );
+                    let pad = vec2(10.0, 6.0);
+                    let rect = Rect::from_min_size(
+                        ptr_screen + vec2(14.0, 12.0),
+                        galley.size() + pad * 2.0,
+                    );
+                    fg_painter.rect(
+                        rect,
+                        6.0,
+                        with_alpha(self.palette.error, 238),
+                        Stroke::new(1.0_f32, Color32::WHITE),
+                        egui::StrokeKind::Outside,
+                    );
+                    fg_painter.galley(rect.min + pad, galley, Color32::WHITE);
+                }
+            }
+            fg_painter.extend(drag_shapes);
+        }
+
         let updated_hints = cap.side_hints.clone();
         drop(cap);
 
-        ctx.data_mut(|d| d.insert_temp(self.snarl_id.with("wire_side_hints"), updated_hints));
+        ctx.data_mut(|d| {
+            d.insert_temp(self.snarl_id.with("wire_side_hints"), updated_hints);
+            d.insert_temp(
+                self.snarl_id.with("active_wire_drag"),
+                active_drag.map(|(orig, _, _)| orig),
+            );
+            d.insert_temp(self.snarl_id.with("magnetic_snap"), next_snap);
+        });
 
-        if let Some((out_pin, in_pin)) = hovered_wire {
-            if ctx.input(|i| i.pointer.secondary_clicked()) {
-                snarl.disconnect(out_pin, in_pin);
-            }
+        if let Some((out_pin, in_pin)) = disconnect_target {
+            snarl.disconnect(out_pin, in_pin);
         }
 
         to_global
@@ -1404,18 +1769,26 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
             bg.draw(viewport, snarl_style, style, painter);
         }
         let slot = painter.add(Shape::Noop);
-        let side_hints = painter
-            .ctx()
-            .data(|d| {
+        let (side_hints, prev_drag, prev_snap) = painter.ctx().data(|d| {
+            (
                 d.get_temp::<HashMap<(OutPinId, InPinId), bool>>(
                     self.snarl_id.with("wire_side_hints"),
                 )
-            })
-            .unwrap_or_default();
+                .unwrap_or_default(),
+                d.get_temp::<Option<DragOrigin>>(self.snarl_id.with("active_wire_drag"))
+                    .flatten(),
+                d.get_temp::<Option<(DragOrigin, DragSnapTarget)>>(
+                    self.snarl_id.with("magnetic_snap"),
+                )
+                .flatten(),
+            )
+        });
         let mut cap = self.capture.borrow_mut();
         cap.painter = Some(painter.clone());
         cap.wire_slot = Some(slot);
         cap.side_hints = side_hints;
+        cap.prev_drag = prev_drag;
+        cap.prev_snap = prev_snap;
     }
     fn title(&mut self, node: &BioNode) -> String {
         node.tool.manifest.name.clone()
@@ -1657,6 +2030,34 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         let s = ui_scale(ui);
         let pal = self.palette;
         let port = &snarl[pin.id.node].tool.manifest.ports.inputs[pin.id.input];
+        let (prev_drag, prev_snap) = {
+            let cap = self.capture.borrow();
+            (cap.prev_drag, cap.prev_snap)
+        };
+        let drag_state = match prev_drag {
+            None => DragPinState::Normal,
+            Some(DragOrigin::In(orig_id)) => {
+                if orig_id == pin.id {
+                    DragPinState::Origin
+                } else {
+                    DragPinState::Incompatible
+                }
+            }
+            Some(DragOrigin::Out(out_id)) => {
+                if prev_snap == Some((DragOrigin::Out(out_id), DragSnapTarget::In(pin.id))) {
+                    DragPinState::SnappedTarget
+                } else if check_pin_compatibility(snarl, out_id, pin.id).is_ok() {
+                    DragPinState::CompatibleTarget
+                } else {
+                    DragPinState::Incompatible
+                }
+            }
+        };
+        let text_col = if drag_state == DragPinState::Incompatible {
+            with_alpha(pal.node_port_ink, 72)
+        } else {
+            pal.node_port_ink
+        };
         ui.allocate_ui_with_layout(
             vec2(NODE_CONTENT_WIDTH * s, 0.0),
             Layout::top_down(Align::Min),
@@ -1665,7 +2066,7 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                     egui::Label::new(
                         RichText::new(&port.label)
                             .size(12.0 * s)
-                            .color(pal.node_port_ink),
+                            .color(text_col),
                     )
                     .wrap()
                     .selectable(false),
@@ -1684,6 +2085,9 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                 .with_stroke(Stroke::new(1.5_f32 * s, pal.bg_surface)),
             pin_ref: PinRef::In(pin.id),
             drag_id,
+            connected: !pin.remotes.is_empty(),
+            drag_state,
+            bg_surface: pal.bg_surface,
             capture: Rc::clone(&self.capture),
         }
     }
@@ -1703,6 +2107,34 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         let node = &snarl[pin.id.node];
         let port = &node.tool.manifest.ports.outputs[pin.id.output];
         let resolved_type = resolve_output_port_type(port, &node.parameters);
+        let (prev_drag, prev_snap) = {
+            let cap = self.capture.borrow();
+            (cap.prev_drag, cap.prev_snap)
+        };
+        let drag_state = match prev_drag {
+            None => DragPinState::Normal,
+            Some(DragOrigin::Out(orig_id)) => {
+                if orig_id == pin.id {
+                    DragPinState::Origin
+                } else {
+                    DragPinState::Incompatible
+                }
+            }
+            Some(DragOrigin::In(in_id)) => {
+                if prev_snap == Some((DragOrigin::In(in_id), DragSnapTarget::Out(pin.id))) {
+                    DragPinState::SnappedTarget
+                } else if check_pin_compatibility(snarl, pin.id, in_id).is_ok() {
+                    DragPinState::CompatibleTarget
+                } else {
+                    DragPinState::Incompatible
+                }
+            }
+        };
+        let text_col = if drag_state == DragPinState::Incompatible {
+            with_alpha(pal.node_port_ink, 72)
+        } else {
+            pal.node_port_ink
+        };
         ui.allocate_ui_with_layout(
             vec2(NODE_CONTENT_WIDTH * s, 0.0),
             Layout::top_down(Align::Max),
@@ -1711,7 +2143,7 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                     egui::Label::new(
                         RichText::new(&port.label)
                             .size(12.0 * s)
-                            .color(pal.node_port_ink),
+                            .color(text_col),
                     )
                     .wrap()
                     .selectable(false),
@@ -1730,6 +2162,9 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                 .with_stroke(Stroke::new(1.5_f32 * s, pal.bg_surface)),
             pin_ref: PinRef::Out(pin.id),
             drag_id,
+            connected: !pin.remotes.is_empty(),
+            drag_state,
+            bg_surface: pal.bg_surface,
             capture: Rc::clone(&self.capture),
         }
     }
@@ -1751,23 +2186,9 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<BioNode>) {
-        if from.id.node == to.id.node {
-            *self.banner = Some((true, "A node cannot connect to itself.".to_string()));
-            return;
-        }
-        let src_node = &snarl[from.id.node];
-        let dst_node = &snarl[to.id.node];
-        let out_port = &src_node.tool.manifest.ports.outputs[from.id.output];
-        let in_port = &dst_node.tool.manifest.ports.inputs[to.id.input];
-        let src_type = resolve_output_port_type(out_port, &src_node.parameters);
-
-        match is_port_compatible(
-            &src_type,
-            &in_port.port_type,
-            &out_port.cardinality,
-            &in_port.cardinality,
-        ) {
+        match check_pin_compatibility(snarl, from.id, to.id) {
             Ok(()) => {
+                snarl.drop_inputs(to.id);
                 snarl.connect(from.id, to.id);
                 *self.banner = None;
             }
@@ -1906,7 +2327,7 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                                 mode,
                                 cpu_cores,
                                 pause_after: false,
-                                parameters: default_parameters(tool),
+                                parameters: blank_new_node_parameters(tool),
                                 static_inputs: BTreeMap::new(),
                                 run_status: None,
                             },
@@ -1919,7 +2340,31 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         }
     }
 
-    fn has_dropped_wire_menu(&mut self, _src_pins: AnyPins, _snarl: &mut Snarl<BioNode>) -> bool {
+    fn has_dropped_wire_menu(&mut self, src_pins: AnyPins, snarl: &mut Snarl<BioNode>) -> bool {
+        let maybe_snap = self.capture.borrow().prev_snap;
+        if let Some((origin, target)) = maybe_snap {
+            let matches_src = match (origin, &src_pins) {
+                (DragOrigin::Out(o), AnyPins::Out(outs)) => outs.contains(&o),
+                (DragOrigin::In(i), AnyPins::In(ins)) => ins.contains(&i),
+                _ => false,
+            };
+            if matches_src {
+                let pair = match (origin, target) {
+                    (DragOrigin::Out(o), DragSnapTarget::In(i)) => Some((o, i)),
+                    (DragOrigin::In(i), DragSnapTarget::Out(o)) => Some((o, i)),
+                    _ => None,
+                };
+                if let Some((out_id, in_id)) = pair {
+                    if check_pin_compatibility(snarl, out_id, in_id).is_ok() {
+                        snarl.drop_inputs(in_id);
+                        snarl.connect(out_id, in_id);
+                        *self.banner = None;
+                        self.capture.borrow_mut().prev_snap = None;
+                        return false;
+                    }
+                }
+            }
+        }
         false
     }
 }
@@ -2324,5 +2769,255 @@ mod tests {
         let pt2 = tall_snarl.get_node_info(t2).unwrap().pos;
         let est_h = estimated_node_size(&tall_snarl[t1]).y * CRISP_SCALE;
         assert!(pt2.y - pt1.y > est_h);
+    }
+
+    #[test]
+    fn cycle_detection_and_magnetic_snap_selection_work() {
+        let prot_tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "prot-io",
+                "name": "Protein IO",
+                "version": "1.0",
+                "category": "sequence-qc",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": {
+                    "inputs": [
+                        { "name": "seq_in", "label": "Protein In", "type": "sequence.protein.fasta", "cardinality": "single", "required": true },
+                        { "name": "pdb_in", "label": "Structure In", "type": "structure.pdb", "cardinality": "single", "required": false }
+                    ],
+                    "outputs": [
+                        { "name": "seq_out", "label": "Protein Out", "type": "sequence.protein.fasta", "cardinality": "single", "required": true }
+                    ]
+                },
+                "parameters": [],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+
+        let mk = |id: &str| BioNode {
+            id: id.to_string(),
+            tool: prot_tool.clone(),
+            mode: "local".to_string(),
+            cpu_cores: 1,
+            pause_after: false,
+            parameters: Map::new(),
+            static_inputs: BTreeMap::new(),
+            run_status: None,
+        };
+
+        let mut snarl = Snarl::new();
+        let a = snarl.insert_node(pos2(0.0, 0.0), mk("a"));
+        let b = snarl.insert_node(pos2(300.0, 0.0), mk("b"));
+        let c = snarl.insert_node(pos2(600.0, 0.0), mk("c"));
+        let d = snarl.insert_node(pos2(600.0, 200.0), mk("d"));
+        snarl.connect(OutPinId { node: a, output: 0 }, InPinId { node: b, input: 0 });
+        snarl.connect(OutPinId { node: b, output: 0 }, InPinId { node: c, input: 0 });
+
+        assert!(would_create_cycle(&snarl, a, a));
+        assert!(would_create_cycle(&snarl, c, a));
+        assert!(!would_create_cycle(&snarl, c, d));
+
+        // Direct self-loop and indirect cycle are rejected with clear messages
+        assert!(check_pin_compatibility(
+            &snarl,
+            OutPinId { node: c, output: 0 },
+            InPinId { node: a, input: 0 },
+        )
+        .is_err());
+
+        // Incompatible port type (protein.fasta -> structure.pdb) is rejected
+        assert!(check_pin_compatibility(
+            &snarl,
+            OutPinId { node: a, output: 0 },
+            InPinId { node: d, input: 1 },
+        )
+        .is_err());
+
+        // Magnetic snap picks compatible pin on D over closer incompatible pin 1 on D
+        let mut in_pins = HashMap::new();
+        in_pins.insert(
+            InPinId { node: d, input: 1 },
+            CapturedPin {
+                pos: pos2(600.0, 210.0),
+                color: Color32::RED,
+                dragging: false,
+            },
+        );
+        in_pins.insert(
+            InPinId { node: d, input: 0 },
+            CapturedPin {
+                pos: pos2(600.0, 224.0),
+                color: Color32::GREEN,
+                dragging: false,
+            },
+        );
+        let out_pins = HashMap::new();
+        let (snap_ok, incompat) = find_magnetic_snap_target(
+            &snarl,
+            DragOrigin::Out(OutPinId { node: a, output: 0 }),
+            pos2(598.0, 215.0),
+            &in_pins,
+            &out_pins,
+            26.0 * CRISP_SCALE,
+        );
+        assert_eq!(snap_ok, Some((DragSnapTarget::In(InPinId { node: d, input: 0 }), pos2(600.0, 224.0))));
+        assert!(incompat.is_none());
+
+        // If only incompatible pin is in range, returns explanatory error reason
+        in_pins.remove(&InPinId { node: d, input: 0 });
+        let (snap_none, incompat_err) = find_magnetic_snap_target(
+            &snarl,
+            DragOrigin::Out(OutPinId { node: a, output: 0 }),
+            pos2(598.0, 212.0),
+            &in_pins,
+            &out_pins,
+            26.0 * CRISP_SCALE,
+        );
+        assert!(snap_none.is_none());
+        assert!(incompat_err.is_some());
+    }
+
+    #[test]
+    fn direct_bezier_wires_are_smooth_forward_and_loop_cleanly_backward() {
+        let fwd = direct_wire_points(pos2(100.0, 200.0), pos2(420.0, 310.0));
+        assert!(fwd.len() >= 20);
+        assert_eq!(fwd.first().copied(), Some(pos2(100.0, 200.0)));
+        assert_eq!(fwd.last().copied(), Some(pos2(420.0, 310.0)));
+        assert!(fwd.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+
+        let bwd = direct_wire_points(pos2(500.0, 200.0), pos2(160.0, 210.0));
+        assert!(bwd.len() >= 20);
+        assert_eq!(bwd.first().copied(), Some(pos2(500.0, 200.0)));
+        assert_eq!(bwd.last().copied(), Some(pos2(160.0, 210.0)));
+        assert!(bwd.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        // Loop flares beyond endpoints instead of collapsing straight between ports
+        let max_x = bwd.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+        let min_x = bwd.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+        assert!(max_x > 500.0 && min_x < 160.0);
+    }
+
+    #[test]
+    fn blank_new_node_parameters_clears_example_strings_but_keeps_auto_and_enums() {
+        let tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "plasmid-map",
+                "name": "Plasmid Map",
+                "version": "1.0",
+                "category": "dna-cloning",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": { "inputs": [], "outputs": [] },
+                "parameters": [
+                    { "name": "enzymes", "label": "Enzymes", "type": "string", "default": "EcoRI, BamHI", "help": "h" },
+                    { "name": "chain", "label": "Chain", "type": "string", "default": "auto", "help": "h" },
+                    { "name": "format", "label": "Format", "type": "enum", "default": "circular", "options": ["circular", "linear"], "help": "h" },
+                    { "name": "threads", "label": "Threads", "type": "integer", "default": 4, "help": "h" }
+                ],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+        let params = blank_new_node_parameters(&tool);
+        assert_eq!(params.get("enzymes").and_then(|v| v.as_str()), Some(""));
+        assert_eq!(params.get("chain").and_then(|v| v.as_str()), Some("auto"));
+        assert_eq!(params.get("format").and_then(|v| v.as_str()), Some("circular"));
+        assert_eq!(params.get("threads").and_then(|v| v.as_i64()), Some(4));
+    }
+
+    #[test]
+    fn socket_hollow_filled_and_snarl_render_tessellate_finitely() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        if let Some(prop) = fonts.families.get(&FontFamily::Proportional).cloned() {
+            fonts
+                .families
+                .insert(FontFamily::Name("semibold".into()), prop);
+        }
+        ctx.set_fonts(fonts);
+        let pal = Palette::for_mode(crate::theme::ThemeMode::Dark);
+        let tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "io",
+                "name": "Socket IO",
+                "version": "1.0",
+                "category": "sequence-qc",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": {
+                    "inputs": [{ "name": "in", "label": "Input FASTA", "type": "sequence.protein.fasta", "cardinality": "single", "required": false }],
+                    "outputs": [{ "name": "out", "label": "Output FASTA", "type": "sequence.protein.fasta", "cardinality": "single", "required": true }]
+                },
+                "parameters": [],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+
+        let mk = |id: &str| BioNode {
+            id: id.to_string(),
+            tool: tool.clone(),
+            mode: "local".to_string(),
+            cpu_cores: 1,
+            pause_after: false,
+            parameters: Map::new(),
+            static_inputs: BTreeMap::new(),
+            run_status: None,
+        };
+        let mut snarl = Snarl::new();
+        let n1 = snarl.insert_node(pos2(80.0, 120.0), mk("n1"));
+        let n2 = snarl.insert_node(pos2(460.0, 120.0), mk("n2"));
+        let catalog = vec![tool.clone()];
+        let mut selected = Some(n1);
+        let mut banner = None;
+        let mut counter = 3_usize;
+        let style = SnarlStyle {
+            pin_size: Some(10.0),
+            wire_width: Some(0.0),
+            ..SnarlStyle::new()
+        };
+
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(960.0, 600.0))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut viewer = BioViewer::new(
+                    Id::new("test_snarl"),
+                    pal,
+                    &catalog,
+                    None,
+                    None,
+                    &mut selected,
+                    &mut banner,
+                    &mut counter,
+                );
+                snarl.show(&mut viewer, &style, Id::new("test_snarl"), ui);
+                let _ = viewer.finish_routed_wires(ctx, &mut snarl);
+                let out_p = snarl.out_pin(OutPinId { node: n1, output: 0 });
+                let in_p = snarl.in_pin(InPinId { node: n2, input: 0 });
+                viewer.connect(&out_p, &in_p, &mut snarl);
+            });
+        });
+        assert_eq!(snarl.wires().count(), 1);
+        let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
+        assert!(!clipped.is_empty());
+        for c in clipped {
+            assert!(c.clip_rect.max.x.is_finite() && c.clip_rect.max.y.is_finite());
+        }
     }
 }

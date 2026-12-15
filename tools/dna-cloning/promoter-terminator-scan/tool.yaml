@@ -1,0 +1,104 @@
+schema_version: "1.0"
+id: promoter-terminator-scan
+name: Promoter, RBS & Terminator Scanner
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Scans DNA constructs on both strands for bacterial sigma-70 promoters (-35/-10 motifs), Shine-Dalgarno RBS sites, open reading frames, and Rho-independent hairpin terminators, exporting GenBank annotations and an operon map.
+  when_to_use: Use on synthetic plasmids, BioBrick parts, or prokaryotic contigs to verify regulatory architecture or spot cryptic internal promoters/terminators.
+  citation: "Harley & Reynolds, NAR 1987 (E. coli sigma-70 Promoters); Lorenz et al., 2011 (ViennaRNA)"
+  docs_url: "https://www.tbi.univie.ac.at/RNA/"
+ports:
+  inputs:
+    - name: dna_sequence
+      label: Input DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: features_table
+      label: Regulatory Features Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: regulatory_features.tsv
+    - name: annotated_genbank
+      label: Annotated Construct (GenBank)
+      type: sequence.genbank
+      cardinality: single
+      required: true
+      filename: annotated_construct.gb
+    - name: operon_plot
+      label: Operon Architecture Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: operon_map.png
+    - name: summary_report
+      label: Regulatory Scan Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: scan_summary.json
+parameters:
+  - name: min_promoter_score
+    label: Min Sigma-70 Promoter Score
+    type: number
+    default: 0.70
+    min: 0.40
+    max: 1.0
+    help: Motif match score (0 to 1) required across the -35 (TTGACA) and -10 (TATAAT) hexamers.
+  - name: max_terminator_mfe
+    label: Max Terminator Stem MFE (kcal/mol)
+    type: number
+    default: -6.0
+    min: -25.0
+    max: -2.0
+    help: Hairpin stability cutoff (more negative = stronger stem-loop) before the poly-U/T tract.
+  - name: min_orf_aa
+    label: Min ORF Length (amino acids)
+    type: integer
+    default: 50
+    min: 20
+    max: 500
+    help: Shortest open reading frame annotated as a candidate CDS feature.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        viennarna: ">=2.6"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/scan_regulatory.py"
+      - "--input"
+      - "{inputs.dna_sequence}"
+      - "--table-out"
+      - "{outputs.features_table}"
+      - "--gb-out"
+      - "{outputs.annotated_genbank}"
+      - "--plot-out"
+      - "{outputs.operon_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--min-promoter-score={params.min_promoter_score}"
+      - "--max-term-mfe={params.max_terminator_mfe}"
+      - "--min-orf-aa={params.min_orf_aa}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: MIT

@@ -38,7 +38,7 @@ def convert_file(in_path: Path, in_fmt: str, out_path: Path, out_fmt: str) -> No
 def main() -> int:
     parser = argparse.ArgumentParser(description="Reformat biological sequence or alignment files.")
     parser.add_argument("--in", dest="in_path", type=Path, required=True)
-    parser.add_argument("--in-fmt", required=True, choices=["fasta", "genbank", "stockholm", "clustal"])
+    parser.add_argument("--in-fmt", required=True, choices=["fasta", "fastq", "genbank", "stockholm", "clustal"])
     parser.add_argument("--out", dest="out_path", type=Path, required=True)
     parser.add_argument("--out-fmt", required=True, choices=list(_OUT_BIOPYTHON_FMT))
     args = parser.parse_args()

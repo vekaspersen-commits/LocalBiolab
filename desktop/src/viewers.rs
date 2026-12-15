@@ -138,6 +138,10 @@ pub struct TableViewState {
     pub export_cutoff_text: String,
     pub volcano_lfc_cutoff: f32,
     pub volcano_padj_cutoff: f32,
+    pub paper_theme: bool,
+    pub hist_lower_bound: f32,
+    pub hist_upper_bound: f32,
+    pub gbk_circular: bool,
 }
 
 impl Default for TableViewState {
@@ -156,6 +160,10 @@ impl Default for TableViewState {
             export_cutoff_text: "0.50".to_string(),
             volcano_lfc_cutoff: 1.0,
             volcano_padj_cutoff: 0.05,
+            paper_theme: true,
+            hist_lower_bound: 0.0,
+            hist_upper_bound: 0.0,
+            gbk_circular: false,
         }
     }
 }
@@ -173,6 +181,8 @@ impl TableViewState {
             self.dca_min_sep = 5;
             self.volcano_lfc_cutoff = 1.0;
             self.volcano_padj_cutoff = 0.05;
+            self.hist_lower_bound = 0.0;
+            self.hist_upper_bound = 0.0;
             let low = rel_path.to_ascii_lowercase();
             let def_exp = if low.contains("shannon") || low.contains("conservation") {
                 0.77
@@ -3100,6 +3110,9 @@ pub struct ConservationPlotState {
     pub conserved_cutoff: f32,
     pub entropy_text: String,
     pub score_text: String,
+    pub paper_theme: bool,
+    pub color_by_region: bool,
+    pub auto_y_scale: bool,
 }
 
 impl Default for ConservationPlotState {
@@ -3111,7 +3124,65 @@ impl Default for ConservationPlotState {
             conserved_cutoff: 0.77,
             entropy_text: "1.00".to_string(),
             score_text: "0.77".to_string(),
+            paper_theme: true,
+            color_by_region: true,
+            auto_y_scale: true,
         }
+    }
+}
+
+fn viridis_color(t: f32) -> Color32 {
+    const STOPS: [(u8, u8, u8); 8] = [
+        (0x44, 0x01, 0x54),
+        (0x46, 0x32, 0x7E),
+        (0x36, 0x5C, 0x8D),
+        (0x27, 0x7F, 0x8E),
+        (0x1F, 0xA1, 0x87),
+        (0x4A, 0xC1, 0x6D),
+        (0xA0, 0xDA, 0x39),
+        (0xFD, 0xE7, 0x25),
+    ];
+    let clamped = t.clamp(0.0, 1.0);
+    let scaled = clamped * ((STOPS.len() - 1) as f32);
+    let i0 = (scaled.floor() as usize).min(STOPS.len() - 2);
+    let f = scaled - (i0 as f32);
+    let c0 = Color32::from_rgb(STOPS[i0].0, STOPS[i0].1, STOPS[i0].2);
+    let c1 = Color32::from_rgb(STOPS[i0 + 1].0, STOPS[i0 + 1].1, STOPS[i0 + 1].2);
+    lerp_color(c0, c1, f)
+}
+
+fn plot_canvas_colors(pal: Palette, paper_theme: bool) -> (Color32, Color32, Color32, Color32, Color32) {
+    if paper_theme {
+        (
+            Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            Color32::from_rgb(0x0F, 0x17, 0x2A),
+            Color32::from_rgb(0x47, 0x55, 0x69),
+            Color32::from_rgb(0xE2, 0xE8, 0xF0),
+        )
+    } else {
+        (
+            pal.bg_input,
+            pal.bg_panel,
+            pal.ink,
+            pal.ink_secondary,
+            pal.border.gamma_multiply(0.55),
+        )
+    }
+}
+
+fn shannon_region_color(idx: usize, total: usize) -> Color32 {
+    let b1 = ((0.12 * total as f32).round() as usize).max(1);
+    let b2 = ((0.45 * total as f32).round() as usize).max(b1 + 1);
+    let b3 = ((0.90 * total as f32).round() as usize).max(b2 + 1);
+    if idx < b1 {
+        Color32::from_rgb(0x7B, 0x3F, 0x8D)
+    } else if idx < b2 {
+        Color32::from_rgb(0x2B, 0x5B, 0xA8)
+    } else if idx < b3 {
+        Color32::from_rgb(0x38, 0x6B, 0x2C)
+    } else {
+        Color32::from_rgb(0x9C, 0xD0, 0x3B)
     }
 }
 
@@ -3348,6 +3419,21 @@ pub fn draw_conservation_viewer(
             }
         });
 
+        toolbar_group(ui, pal, "cons_style", |ui| {
+            ui.label(RichText::new("Color:").size(11.5).color(pal.ink_secondary));
+            ui.selectable_value(&mut state.color_by_region, true, "Regions");
+            ui.selectable_value(&mut state.color_by_region, false, "Cutoff");
+            if state.metric == ConservationMetric::EntropyBits {
+                ui.separator();
+                ui.label(RichText::new("Y:").size(11.5).color(pal.ink_secondary));
+                ui.selectable_value(&mut state.auto_y_scale, true, "Auto");
+                ui.selectable_value(&mut state.auto_y_scale, false, "4.32");
+            }
+            ui.separator();
+            ui.selectable_value(&mut state.paper_theme, true, "Paper");
+            ui.selectable_value(&mut state.paper_theme, false, "Dark");
+        });
+
         toolbar_group(ui, pal, "cons_spacing", |ui| {
             ui.label(RichText::new("Spacing:").size(12.0).color(pal.ink_secondary));
             ui.add_sized(
@@ -3409,6 +3495,76 @@ pub fn draw_conservation_viewer(
                     }
                 }
             }
+            if ui
+                .small_button("Plot Script (.py)...")
+                .on_hover_text("Save a standalone Python script to reproduce this 300-DPI Shannon entropy figure")
+                .clicked()
+            {
+                let scheme = if state.color_by_region {
+                    "sequence_regions"
+                } else {
+                    "conservation_threshold"
+                };
+                let script = format!(
+                    "#!/usr/bin/env python3\n\
+\"\"\"Standalone reproduction script for the Per-Position Shannon Entropy Bar Plot.\n\n\
+Generated by LocalBiolab. Requires: pip install matplotlib numpy\n\
+Place next to shannon_conservation.tsv and run: python reproduce_shannon_entropy.py\n\
+\"\"\"\n\n\
+import math\n\
+from pathlib import Path\n\
+import matplotlib.pyplot as plt\n\
+from matplotlib.patches import Patch\n\
+import numpy as np\n\n\
+HERE = Path(__file__).resolve().parent\n\
+positions, entropies, cons_scores, gap_fracs = [], [], [], []\n\
+with (HERE / \"shannon_conservation.tsv\").open(\"r\", encoding=\"utf-8\") as fh:\n\
+    _ = fh.readline()\n\
+    for line in fh:\n\
+        cols = line.rstrip(\"\\n\").split(\"\\t\")\n\
+        if len(cols) >= 6:\n\
+            positions.append(int(cols[0]))\n\
+            gap_fracs.append(float(cols[3]))\n\
+            entropies.append(float(cols[4]))\n\
+            cons_scores.append(float(cols[5]))\n\n\
+pos_arr = np.asarray(positions, dtype=int)\n\
+ent_arr = np.asarray(entropies, dtype=float)\n\
+cons_arr = np.asarray(cons_scores, dtype=float)\n\
+gap_arr = np.asarray(gap_fracs, dtype=float)\n\
+n_cols = len(pos_arr)\n\n\
+plt.rcParams.update({{\"figure.dpi\": 300, \"savefig.dpi\": 300, \"font.family\": \"sans-serif\", \"svg.fonttype\": \"none\"}})\n\
+fig, ax = plt.subplots(figsize=(11.2, 4.8), dpi=300, facecolor=\"#FFFFFF\")\n\
+ax.spines[\"top\"].set_visible(False)\n\
+ax.spines[\"right\"].set_visible(False)\n\
+ax.set_axisbelow(True)\n\
+ax.grid(axis=\"y\", color=\"#EAECEF\", linestyle=\"-\", linewidth=0.65, zorder=0)\n\n\
+scheme = \"{scheme}\"\n\
+if scheme == \"conservation_threshold\":\n\
+    is_cons = (cons_arr >= {cutoff:.3}) & (gap_arr <= 0.5)\n\
+    bar_colors = np.where(is_cons, \"#1B9E77\", np.where(gap_arr > 0.5, \"#94A3B8\", \"#2B5BA8\"))\n\
+    handles = [\n\
+        Patch(facecolor=\"#1B9E77\", label=\"Conserved (>= {cutoff:.2})\"),\n\
+        Patch(facecolor=\"#2B5BA8\", label=\"Variable / Moderate\"),\n\
+        Patch(facecolor=\"#94A3B8\", label=\"High Gap (> 50%)\"),\n\
+    ]\n\
+else:\n\
+    pal = [\"#7B3F8D\", \"#2B5BA8\", \"#386B2C\", \"#9CD03B\"]\n\
+    b1, b2, b3 = max(1, round(0.12 * n_cols)), max(2, round(0.45 * n_cols)), max(3, round(0.90 * n_cols))\n\
+    bar_colors = [pal[0] if i < b1 else pal[1] if i < b2 else pal[2] if i < b3 else pal[3] for i in range(n_cols)]\n\
+    handles = [Patch(facecolor=pal[0], label=\"N-Term\"), Patch(facecolor=pal[1], label=\"Region II\"), Patch(facecolor=pal[2], label=\"Core\"), Patch(facecolor=pal[3], label=\"C-Term\")]\n\n\
+ax.bar(pos_arr, ent_arr, width=0.72, color=bar_colors, edgecolor=\"none\", zorder=3)\n\
+ymax = min(4.5, max(2.5, math.ceil(max(float(ent_arr.max()) * 1.12, 0.5) * 2.0) / 2.0))\n\
+ax.set_yticks(np.arange(0.0, ymax + 0.01, 0.5))\n\
+ax.set_ylim(0.0, ymax)\n\
+ax.set_ylabel(\"Shannon Entropy\", fontsize=13.0, fontweight=\"bold\")\n\
+ax.set_xlabel(\"Positions\", fontsize=13.0, fontweight=\"bold\")\n\
+ax.legend(handles=handles, loc=\"upper right\", ncol=len(handles), frameon=True, facecolor=\"#FFFFFF\", edgecolor=\"#CBD5E1\", fontsize=8.2)\n\
+fig.savefig(HERE / \"shannon_entropy.png\", dpi=300, facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n\
+fig.savefig(HERE / \"shannon_entropy.svg\", facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n",
+                    cutoff = state.conserved_cutoff,
+                );
+                export_req = Some(("reproduce_shannon_entropy.py".to_string(), script));
+            }
         });
 
         toolbar_stat_group(ui, "cons_stats", |ui| {
@@ -3452,24 +3608,31 @@ pub fn draw_conservation_viewer(
     let mut hovered_row: Option<&ConservationRow> = None;
     let avail = ui.available_size();
     let plot_h = if avail.y.is_finite() {
-        (avail.y - 34.0).clamp(180.0, 420.0)
+        (avail.y - 34.0).clamp(200.0, 440.0)
     } else {
-        260.0
+        280.0
+    };
+    let (frame_bg, _plot_bg, axis_ink, muted_ink, grid_col) =
+        plot_canvas_colors(pal, state.paper_theme);
+    let spine_col = if state.paper_theme {
+        Color32::from_rgb(0x11, 0x18, 0x27)
+    } else {
+        pal.border_strong
     };
 
     egui::Frame::new()
-        .fill(pal.bg_input)
+        .fill(frame_bg)
         .stroke(Stroke::new(1.0_f32, pal.border))
         .corner_radius(6)
         .show(ui, |ui| {
             egui::ScrollArea::horizontal()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let left_pad = 44.0;
-                    let top_pad = 14.0;
-                    let bot_pad = 26.0;
+                    let left_pad = 64.0;
+                    let top_pad = 16.0;
+                    let bot_pad = 40.0;
                     let bar_w = state.bar_w.clamp(2.5, 14.0);
-                    let content_w = (left_pad + (rows.len() as f32) * bar_w + 18.0)
+                    let content_w = (left_pad + (rows.len() as f32) * bar_w + 22.0)
                         .max(if avail.x.is_finite() { avail.x - 12.0 } else { 420.0 });
                     let (rect, resp) =
                         ui.allocate_exact_size(vec2(content_w, plot_h), Sense::hover());
@@ -3477,35 +3640,70 @@ pub fn draw_conservation_viewer(
 
                     let y_top = rect.top() + top_pad;
                     let y_bot = rect.bottom() - bot_pad;
+                    let x_left = rect.left() + left_pad;
+                    let x_right = rect.right() - 12.0;
                     let chart_h = (y_bot - y_top).max(40.0);
+
+                    let max_obs = rows
+                        .iter()
+                        .map(|r| r.entropy_bits)
+                        .fold(0.5_f32, f32::max);
                     let max_val = match state.metric {
-                        ConservationMetric::EntropyBits => 4.3219_f32,
+                        ConservationMetric::EntropyBits => {
+                            if state.auto_y_scale {
+                                ((max_obs * 1.12 * 2.0).ceil().max(5.0) * 0.5).min(4.5)
+                            } else {
+                                4.3219_f32
+                            }
+                        }
                         ConservationMetric::ConservationScore => 1.0_f32,
                     };
 
-                    // Grid lines and Y-axis ticks
-                    for step in 0..=4 {
-                        let frac = step as f32 / 4.0;
+                    // Grid lines and Y-axis ticks (0.5 bit intervals in Entropy auto mode)
+                    let y_ticks: Vec<f32> = match state.metric {
+                        ConservationMetric::EntropyBits if state.auto_y_scale => {
+                            let n_half = (max_val * 2.0).round() as usize;
+                            (0..=n_half).map(|k| (k as f32) * 0.5).collect()
+                        }
+                        ConservationMetric::EntropyBits => {
+                            (0..=4).map(|k| (k as f32 / 4.0) * max_val).collect()
+                        }
+                        ConservationMetric::ConservationScore => {
+                            (0..=4).map(|k| k as f32 / 4.0).collect()
+                        }
+                    };
+                    for val in y_ticks {
+                        let frac = (val / max_val).clamp(0.0, 1.0);
                         let y = y_bot - frac * chart_h;
                         painter.line_segment(
-                            [pos2(rect.left() + left_pad, y), pos2(rect.right() - 8.0, y)],
-                            Stroke::new(1.0_f32, pal.border),
+                            [pos2(x_left, y), pos2(x_right, y)],
+                            Stroke::new(0.8_f32, grid_col),
                         );
                         let lbl = if state.metric == ConservationMetric::EntropyBits {
-                            format!("{:.1}", frac * max_val)
+                            format!("{val:.1}")
                         } else {
-                            format!("{:.2}", frac)
+                            format!("{val:.2}")
                         };
                         painter.text(
-                            pos2(rect.left() + left_pad - 6.0, y),
+                            pos2(x_left - 7.0, y),
                             Align2::RIGHT_CENTER,
                             lbl,
                             FontId::monospace(10.0),
-                            pal.ink_secondary,
+                            muted_ink,
                         );
                     }
 
-                    // Dashed horizontal cutoff guide line in native metric units
+                    // Despined publication axes (left + bottom only)
+                    painter.line_segment(
+                        [pos2(x_left, y_top), pos2(x_left, y_bot)],
+                        Stroke::new(1.1_f32, spine_col),
+                    );
+                    painter.line_segment(
+                        [pos2(x_left, y_bot), pos2(x_right, y_bot)],
+                        Stroke::new(1.1_f32, spine_col),
+                    );
+
+                    // Cutoff guide line
                     let (thresh_val, cut_label) = match state.metric {
                         ConservationMetric::EntropyBits => (
                             state.entropy_cutoff_bits.clamp(0.0, max_val),
@@ -3516,34 +3714,42 @@ pub fn draw_conservation_viewer(
                             format!("Cutoff ≥{:.2}", state.conserved_cutoff),
                         ),
                     };
-                    let y_cut = y_bot - (thresh_val / max_val) * chart_h;
-                    let mut dx = rect.left() + left_pad;
-                    while dx < rect.right() - 10.0 {
-                        let x2 = (dx + 6.0).min(rect.right() - 8.0);
-                        painter.line_segment(
-                            [pos2(dx, y_cut), pos2(x2, y_cut)],
-                            Stroke::new(1.2_f32, pal.accent_ink),
+                    if !state.color_by_region || state.metric == ConservationMetric::ConservationScore {
+                        let y_cut = y_bot - (thresh_val / max_val) * chart_h;
+                        let cut_col = if state.paper_theme {
+                            Color32::from_rgb(0xDC, 0x26, 0x26)
+                        } else {
+                            pal.accent_ink
+                        };
+                        let mut dx = x_left;
+                        while dx < x_right - 2.0 {
+                            let x2 = (dx + 6.0).min(x_right);
+                            painter.line_segment(
+                                [pos2(dx, y_cut), pos2(x2, y_cut)],
+                                Stroke::new(1.2_f32, cut_col),
+                            );
+                            dx += 10.0;
+                        }
+                        painter.text(
+                            pos2(x_right - 4.0, (y_cut - 8.0).max(y_top + 6.0)),
+                            Align2::RIGHT_CENTER,
+                            cut_label,
+                            FontId::monospace(9.5),
+                            cut_col,
                         );
-                        dx += 10.0;
                     }
-                    painter.text(
-                        pos2(rect.right() - 10.0, (y_cut - 8.0).max(y_top + 6.0)),
-                        Align2::RIGHT_CENTER,
-                        cut_label,
-                        FontId::monospace(9.5),
-                        pal.accent_ink,
-                    );
 
-                    // Draw crisp thin vertical bars centered inside each residue slot
-                    let thin_w = (bar_w * 0.44).clamp(1.4, 3.6);
+                    // Draw crisp vertical bars
+                    let thin_w = (bar_w * 0.68).clamp(1.8, 7.5);
                     let ptr = resp.hover_pos();
+                    let n_rows = rows.len().max(1);
                     for (idx, row) in rows.iter().enumerate() {
-                        let bx = rect.left() + left_pad + (idx as f32) * bar_w;
+                        let bx = x_left + (idx as f32) * bar_w;
                         let val = match state.metric {
                             ConservationMetric::EntropyBits => row.entropy_bits.clamp(0.0, max_val),
                             ConservationMetric::ConservationScore => row.conservation.clamp(0.0, 1.0),
                         };
-                        let bh = ((val / max_val) * chart_h).max(1.5);
+                        let bh = ((val / max_val) * chart_h).max(1.2);
                         let x_mid = bx + bar_w * 0.5;
                         let bar_rect = Rect::from_min_max(
                             pos2(x_mid - thin_w * 0.5, y_bot - bh),
@@ -3558,24 +3764,32 @@ pub fn draw_conservation_viewer(
                             painter.rect_filled(
                                 Rect::from_min_max(pos2(bx, y_top), pos2(bx + bar_w, y_bot)),
                                 CornerRadius::ZERO,
-                                pal.bg_hover,
+                                if state.paper_theme {
+                                    Color32::from_rgba_unmultiplied(15, 23, 42, 18)
+                                } else {
+                                    pal.bg_hover
+                                },
                             );
                         }
 
-                        let is_conserved_bar = match state.metric {
-                            ConservationMetric::EntropyBits => {
-                                row.entropy_bits <= state.entropy_cutoff_bits + 1e-6
-                            }
-                            ConservationMetric::ConservationScore => {
-                                row.conservation >= state.conserved_cutoff - 1e-6
-                            }
-                        };
-                        let col = if row.gap_fraction > 0.5 {
-                            Color32::from_rgb(0x64, 0x74, 0x8B)
-                        } else if is_conserved_bar {
-                            Color32::from_rgb(0x10, 0xB9, 0x81)
+                        let col = if state.color_by_region {
+                            shannon_region_color(idx, n_rows)
                         } else {
-                            Color32::from_rgb(0x38, 0xBD, 0xF8)
+                            let is_conserved_bar = match state.metric {
+                                ConservationMetric::EntropyBits => {
+                                    row.entropy_bits <= state.entropy_cutoff_bits + 1e-6
+                                }
+                                ConservationMetric::ConservationScore => {
+                                    row.conservation >= state.conserved_cutoff - 1e-6
+                                }
+                            };
+                            if row.gap_fraction > 0.5 {
+                                Color32::from_rgb(0x94, 0xA3, 0xB8)
+                            } else if is_conserved_bar {
+                                Color32::from_rgb(0x1B, 0x9E, 0x77)
+                            } else {
+                                Color32::from_rgb(0x2B, 0x5B, 0xA8)
+                            }
                         };
                         painter.rect_filled(bar_rect, CornerRadius::same(1), col);
 
@@ -3592,10 +3806,30 @@ pub fn draw_conservation_viewer(
                                 Align2::CENTER_CENTER,
                                 row.pos.to_string(),
                                 FontId::monospace(10.0),
-                                pal.ink_secondary,
+                                muted_ink,
                             );
                         }
                     }
+
+                    // Axis titles
+                    painter.text(
+                        pos2((x_left + x_right) * 0.5, y_bot + 26.0),
+                        Align2::CENTER_CENTER,
+                        "Positions",
+                        FontId::proportional(11.5),
+                        axis_ink,
+                    );
+                    let y_title = match state.metric {
+                        ConservationMetric::EntropyBits => "Shannon Entropy (bits)",
+                        ConservationMetric::ConservationScore => "Conservation",
+                    };
+                    painter.text(
+                        pos2(rect.left() + 8.0, y_top),
+                        Align2::LEFT_TOP,
+                        y_title,
+                        FontId::proportional(10.5),
+                        axis_ink,
+                    );
                 });
         });
 
@@ -4830,7 +5064,7 @@ pub fn draw_table_viewer(
         .iter()
         .map(|h| pretty_header_name(h))
         .collect();
-    let col_widths: Vec<f32> = (0..table.headers.len())
+    let mut col_widths: Vec<f32> = (0..table.headers.len())
         .map(|ci| {
             let mut max_chars = display_headers[ci].chars().count() + 3;
             for r in table.rows.iter().take(120) {
@@ -4848,11 +5082,23 @@ pub fn draw_table_viewer(
         })
         .collect();
 
-    let total_w: f32 = col_widths.iter().sum::<f32>().max(260.0);
-    let total_h: f32 = header_h + (filtered_indices.len() as f32 * row_h) + 8.0;
     let avail = ui.available_size();
+    let avail_w = if avail.x.is_finite() {
+        (avail.x - 16.0).max(260.0)
+    } else {
+        640.0
+    };
+    let natural_w: f32 = col_widths.iter().sum::<f32>().max(260.0);
+    if natural_w < avail_w {
+        let scale = avail_w / natural_w;
+        for cw in &mut col_widths {
+            *cw = (*cw * scale).round();
+        }
+    }
+    let total_w: f32 = col_widths.iter().sum::<f32>().max(avail_w);
+    let total_h: f32 = header_h + (filtered_indices.len() as f32 * row_h) + 8.0;
     let area_h = if avail.y.is_finite() {
-        (avail.y - 8.0).max(160.0)
+        (avail.y - 8.0).max(220.0)
     } else {
         420.0
     };
@@ -4865,12 +5111,15 @@ pub fn draw_table_viewer(
         .corner_radius(6)
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
+            ui.set_min_size(vec2(avail_w, area_h));
             ui.set_max_height(area_h);
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show_viewport(ui, |ui, viewport| {
+                    let display_w = total_w.max(viewport.width());
+                    let display_h = total_h.max(area_h);
                     let (rect, _) = ui.allocate_exact_size(
-                        vec2(total_w.max(viewport.width()), total_h),
+                        vec2(display_w, display_h),
                         Sense::hover(),
                     );
                     let painter = ui.painter_at(rect);
@@ -5238,6 +5487,8 @@ pub fn draw_dca_contact_map(
     let caaj = find_col(&table.headers, "ref_aa_j");
     let csep = find_col(&table.headers, "seq_separation");
     let cmi = find_col(&table.headers, "mi_bits");
+    let cpdb_dist = find_col(&table.headers, "pdb_distance_a");
+    let cstatus = find_col(&table.headers, "contact_status");
 
     struct ContactPt {
         rank: usize,
@@ -5248,11 +5499,14 @@ pub fn draw_dca_contact_map(
         sep: i64,
         score: f64,
         mi: f64,
+        pdb_dist: Option<f64>,
+        status: String,
     }
 
     let mut all_pts = Vec::with_capacity(table.rows.len());
     let mut max_res_pos = 1usize;
     let mut max_score = 1e-6_f64;
+    let mut has_pdb_status = false;
     for (idx, row) in table.rows.iter().enumerate() {
         let Ok(pi) = row[ci].parse::<usize>() else {
             continue;
@@ -5269,6 +5523,13 @@ pub fn draw_dca_contact_map(
         let aa_i = caai.map(|c| row[c].clone()).unwrap_or_default();
         let aa_j = caaj.map(|c| row[c].clone()).unwrap_or_default();
         let mi = cmi.and_then(|c| row[c].parse::<f64>().ok()).unwrap_or(0.0);
+        let pdb_dist = cpdb_dist.and_then(|c| row[c].parse::<f64>().ok());
+        let status = cstatus
+            .map(|c| row[c].trim().to_string())
+            .unwrap_or_else(|| "predicted".to_string());
+        if status == "TP" || status == "FP" {
+            has_pdb_status = true;
+        }
         max_res_pos = max_res_pos.max(pi).max(pj);
         max_score = max_score.max(sc.abs());
         all_pts.push(ContactPt {
@@ -5280,6 +5541,8 @@ pub fn draw_dca_contact_map(
             sep,
             score: sc,
             mi,
+            pdb_dist,
+            status,
         });
     }
 
@@ -5287,7 +5550,7 @@ pub fn draw_dca_contact_map(
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         toolbar_group(ui, pal, "dca_map_sep", |ui| {
             ui.label(RichText::new("Min |i−j|:").size(11.5).color(pal.ink_secondary));
-            for (v, lbl) in [(1, "All"), (6, "≥6"), (12, "≥12 (Long-Range)"), (24, "≥24")] {
+            for (v, lbl) in [(1, "All"), (5, "≥5"), (12, "≥12 (Long-Range)"), (24, "≥24")] {
                 ui.selectable_value(&mut state.dca_min_sep, v, lbl);
             }
         });
@@ -5307,6 +5570,11 @@ pub fn draw_dca_contact_map(
                 max_cut,
                 DCA_APC_PRESETS,
             );
+        });
+
+        toolbar_group(ui, pal, "dca_map_theme", |ui| {
+            ui.selectable_value(&mut state.paper_theme, true, "Paper");
+            ui.selectable_value(&mut state.paper_theme, false, "Dark");
         });
 
         toolbar_group(ui, pal, "dca_map_export", |ui| {
@@ -5331,7 +5599,7 @@ pub fn draw_dca_contact_map(
             if ui
                 .small_button(format!("Export ≥ Cutoff ({above_cnt})..."))
                 .on_hover_text(format!(
-                    "Export {above_cnt} DCA pair(s) with dca_apc_score ≥ {cut_val:.2} as TSV (independent of Show filter)"
+                    "Export {above_cnt} DCA pair(s) with dca_apc_score ≥ {cut_val:.2} as TSV"
                 ))
                 .clicked()
             {
@@ -5339,6 +5607,70 @@ pub fn draw_dca_contact_map(
                 {
                     export_req = Some((format!("dca_couplings_above_{cut_val:.2}.tsv"), tsv));
                 }
+            }
+            if ui
+                .small_button("Plot Script (.py)...")
+                .on_hover_text("Save a standalone Python script to reproduce this 300-DPI contact map")
+                .clicked()
+            {
+                let script = format!(
+                    "#!/usr/bin/env python3\n\
+\"\"\"Standalone reproduction script for the DCA Contact Map (Origin Bottom-Left).\n\n\
+Generated by LocalBiolab. Requires: pip install matplotlib numpy\n\
+Place next to dca_top_couplings.tsv and run: python reproduce_dca_contact_map.py\n\
+\"\"\"\n\n\
+from pathlib import Path\n\
+import matplotlib.pyplot as plt\n\
+import matplotlib.lines as mlines\n\n\
+HERE = Path(__file__).resolve().parent\n\
+tp_x, tp_y, fp_x, fp_y, pred_x, pred_y, scores = [], [], [], [], [], [], []\n\
+has_pdb = {has_pdb}\n\
+with (HERE / \"dca_top_couplings.tsv\").open(\"r\", encoding=\"utf-8\") as fh:\n\
+    headers = fh.readline().rstrip(\"\\n\").split(\"\\t\")\n\
+    col = {{h: i for i, h in enumerate(headers)}}\n\
+    for line in fh:\n\
+        parts = line.rstrip(\"\\n\").split(\"\\t\")\n\
+        pi, pj = int(parts[col[\"pos_i\"]]), int(parts[col[\"pos_j\"]])\n\
+        sc = float(parts[col[\"dca_apc_score\"]])\n\
+        if abs(pi - pj) < {min_sep} or sc < {view_cut:.3}:\n\
+            continue\n\
+        st = parts[col[\"contact_status\"]].strip() if \"contact_status\" in col else \"predicted\"\n\
+        if st == \"TP\":\n\
+            tp_x.append(max(pi, pj)); tp_y.append(min(pi, pj))\n\
+        elif st == \"FP\":\n\
+            fp_x.append(max(pi, pj)); fp_y.append(min(pi, pj))\n\
+        else:\n\
+            pred_x.append(max(pi, pj)); pred_y.append(min(pi, pj)); scores.append(sc)\n\n\
+plt.rcParams.update({{\"figure.dpi\": 300, \"savefig.dpi\": 300, \"font.family\": \"sans-serif\", \"svg.fonttype\": \"none\"}})\n\
+fig, ax = plt.subplots(figsize=(6.4, 6.8), dpi=300, facecolor=\"#FFFFFF\")\n\
+L = {max_res_pos}\n\
+if has_pdb:\n\
+    nat_tsv = HERE / \"dca_native_contacts.tsv\"\n\
+    if nat_tsv.is_file():\n\
+        nx, ny = [], []\n\
+        with nat_tsv.open(\"r\", encoding=\"utf-8\") as fh:\n\
+            _ = fh.readline()\n\
+            for ln in fh:\n\
+                p = ln.split(\"\\t\")\n\
+                nx.append(min(int(p[0]), int(p[1]))); ny.append(max(int(p[0]), int(p[1])))\n\
+        ax.scatter(nx, ny, s=13, c=\"#808080\", edgecolors=\"none\")\n\
+    if fp_x: ax.scatter(fp_x, fp_y, s=14, c=\"#EE0000\", edgecolors=\"none\", label=\"False Positive\")\n\
+    if tp_x: ax.scatter(tp_x, tp_y, s=15, c=\"#008000\", edgecolors=\"none\", label=\"True Positive\")\n\
+else:\n\
+    sc_plot = ax.scatter(pred_x + pred_y, pred_y + pred_x, s=16, c=scores + scores, cmap=\"viridis\", edgecolors=\"none\")\n\
+    fig.colorbar(sc_plot, ax=ax, fraction=0.046, pad=0.04, label=\"mfDCA APC Score\")\n\
+ax.set_xlim(-0.04 * L, 1.04 * L); ax.set_ylim(-0.04 * L, 1.04 * L)\n\
+ax.set_aspect(\"equal\", adjustable=\"box\")\n\
+ax.set_xlabel(\"residue position\", fontsize=12.5, fontweight=\"bold\")\n\
+ax.set_ylabel(\"residue position\", fontsize=12.5, fontweight=\"bold\")\n\
+fig.savefig(HERE / \"dca_contact_map.png\", dpi=300, facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n\
+fig.savefig(HERE / \"dca_contact_map.svg\", facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n",
+                    has_pdb = if has_pdb_status { "True" } else { "False" },
+                    min_sep = state.dca_min_sep,
+                    view_cut = state.dca_view_cutoff,
+                    max_res_pos = max_res_pos,
+                );
+                export_req = Some(("reproduce_dca_contact_map.py".to_string(), script));
             }
         });
     });
@@ -5349,6 +5681,9 @@ pub fn draw_dca_contact_map(
             p.sep >= state.dca_min_sep && p.score >= (state.dca_view_cutoff as f64) - 1e-9
         })
         .collect();
+
+    let tp_cnt = visible_pts.iter().filter(|p| p.status == "TP").count();
+    let fp_cnt = visible_pts.iter().filter(|p| p.status == "FP").count();
 
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
@@ -5361,6 +5696,16 @@ pub fn draw_dca_contact_map(
             false,
         );
         draw_kpi_pill(ui, pal, "Sequence Span", &format!("1–{max_res_pos}"), false);
+        if has_pdb_status && (tp_cnt + fp_cnt) > 0 {
+            let ppv = (tp_cnt as f64) / ((tp_cnt + fp_cnt) as f64);
+            draw_kpi_pill(
+                ui,
+                pal,
+                "PPV (TP / Eval)",
+                &format!("{ppv:.3} ({tp_cnt}/{})", tp_cnt + fp_cnt),
+                true,
+            );
+        }
         if let Some(best) = visible_pts.first() {
             draw_kpi_pill(
                 ui,
@@ -5387,42 +5732,73 @@ pub fn draw_dca_contact_map(
     } else {
         540.0
     };
-    let side = (plot_h - 46.0).min(plot_w - 130.0).clamp(180.0, 560.0);
+    let extra_top = if has_pdb_status { 38.0 } else { 14.0 };
+    let side = (plot_h - 46.0 - extra_top).min(plot_w - 140.0).clamp(180.0, 540.0);
     let mut hovered_pt: Option<&ContactPt> = None;
+    let (frame_bg, plot_bg, axis_ink, muted_ink, grid_col) =
+        plot_canvas_colors(pal, state.paper_theme);
+    let spine_col = if state.paper_theme {
+        Color32::from_rgb(0x11, 0x18, 0x27)
+    } else {
+        pal.border_strong
+    };
 
     egui::Frame::new()
-        .fill(pal.bg_input)
+        .fill(frame_bg)
         .stroke(Stroke::new(1.0_f32, pal.border))
         .corner_radius(6)
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
-            let total_w = side + 110.0;
-            let total_h = side + 44.0;
+            let total_w = side + 120.0;
+            let total_h = side + 44.0 + extra_top;
             let (outer_rect, resp) =
                 ui.allocate_exact_size(vec2(total_w, total_h), Sense::hover());
             let painter = ui.painter_at(outer_rect);
 
             let map_rect = Rect::from_min_size(
-                pos2(outer_rect.left() + 44.0, outer_rect.top() + 8.0),
+                pos2(outer_rect.left() + 52.0, outer_rect.top() + extra_top),
                 vec2(side, side),
             );
             painter.rect(
                 map_rect,
-                CornerRadius::same(2),
-                pal.bg_panel,
-                Stroke::new(1.0_f32, pal.border_strong),
+                CornerRadius::ZERO,
+                plot_bg,
+                Stroke::new(1.1_f32, spine_col),
                 egui::StrokeKind::Inside,
             );
 
+            if has_pdb_status && (tp_cnt + fp_cnt) > 0 {
+                let ppv = (tp_cnt as f64) / ((tp_cnt + fp_cnt) as f64);
+                painter.text(
+                    pos2(map_rect.center().x, outer_rect.top() + 2.0),
+                    Align2::CENTER_TOP,
+                    format!(
+                        "Min chain dist: {} res · DCA contacts: {} · Fraction true positives: {:.3}",
+                        state.dca_min_sep,
+                        tp_cnt + fp_cnt,
+                        ppv
+                    ),
+                    FontId::proportional(11.0),
+                    axis_ink,
+                );
+                painter.text(
+                    pos2(map_rect.center().x, outer_rect.top() + 18.0),
+                    Align2::CENTER_TOP,
+                    "Upper-left: PDB Reference / True Contacts (Grey)   ·   Lower-right: DCA TP (Green) / FP (Red)",
+                    FontId::proportional(10.0),
+                    muted_ink,
+                );
+            }
+
+            // Bottom-left (0, 0) standard scientific contact map origin
             let span = (max_res_pos as f32).max(1.0);
             let to_px = |pos_val: usize| -> f32 {
                 map_rect.left() + ((pos_val as f32 - 0.5) / span) * map_rect.width()
             };
             let to_py = |pos_val: usize| -> f32 {
-                map_rect.top() + ((pos_val as f32 - 0.5) / span) * map_rect.height()
+                map_rect.bottom() - ((pos_val as f32 - 0.5) / span) * map_rect.height()
             };
 
-            // Grid ticks & diagonal guide
             let tick_step = if max_res_pos > 220 {
                 50
             } else if max_res_pos > 90 {
@@ -5433,138 +5809,177 @@ pub fn draw_dca_contact_map(
             for tick in (tick_step..=max_res_pos).step_by(tick_step) {
                 let gx = to_px(tick);
                 let gy = to_py(tick);
-                let grid_col = pal.border.gamma_multiply(0.45);
                 painter.line_segment(
                     [pos2(gx, map_rect.top()), pos2(gx, map_rect.bottom())],
-                    Stroke::new(0.8_f32, grid_col),
+                    Stroke::new(0.7_f32, grid_col),
                 );
                 painter.line_segment(
                     [pos2(map_rect.left(), gy), pos2(map_rect.right(), gy)],
-                    Stroke::new(0.8_f32, grid_col),
+                    Stroke::new(0.7_f32, grid_col),
                 );
                 painter.text(
                     pos2(gx, map_rect.bottom() + 6.0),
                     Align2::CENTER_TOP,
                     tick.to_string(),
                     FontId::monospace(9.5),
-                    pal.ink_secondary,
+                    muted_ink,
                 );
                 painter.text(
                     pos2(map_rect.left() - 6.0, gy),
                     Align2::RIGHT_CENTER,
                     tick.to_string(),
                     FontId::monospace(9.5),
-                    pal.ink_secondary,
+                    muted_ink,
                 );
             }
             painter.line_segment(
-                [map_rect.left_top(), map_rect.right_bottom()],
-                Stroke::new(1.0_f32, pal.border_strong),
+                [map_rect.left_bottom(), map_rect.right_top()],
+                Stroke::new(1.0_f32, spine_col.gamma_multiply(0.45)),
             );
 
-            // Draw symmetric predicted contact dots (weakest -> strongest so strongest wins on top)
-            let base_r = (side / span * 1.4).clamp(2.4, 6.2);
+            let base_r = (side / span * 1.45).clamp(2.3, 6.0);
             let ptr = resp.hover_pos();
             let mut best_dist = 14.0_f32;
             for pt in visible_pts.iter().rev() {
                 let t = (pt.score.max(0.0) / max_score).clamp(0.0, 1.0) as f32;
-                let col = if t >= 0.65 {
-                    lerp_color(
-                        Color32::from_rgb(0xEC, 0x48, 0x99),
-                        Color32::from_rgb(0xEF, 0x44, 0x44),
-                        (t - 0.65) / 0.35,
-                    )
+                let lo = pt.i.min(pt.j);
+                let hi = pt.i.max(pt.j);
+                let p_upper_left = pos2(to_px(lo), to_py(hi));
+                let p_lower_right = pos2(to_px(hi), to_py(lo));
+
+                if has_pdb_status && (pt.status == "TP" || pt.status == "FP") {
+                    if pt.status == "TP" {
+                        // Upper-left native contact mirror (grey) + lower-right TP (green)
+                        painter.circle_filled(p_upper_left, base_r * 0.85, Color32::from_rgb(0x80, 0x80, 0x80));
+                        painter.circle_filled(p_lower_right, base_r, Color32::from_rgb(0x00, 0x80, 0x00));
+                    } else {
+                        painter.circle_filled(p_lower_right, base_r * 0.95, Color32::from_rgb(0xEE, 0x00, 0x00));
+                    }
+                    for p in [p_upper_left, p_lower_right] {
+                        if let Some(cursor) = ptr {
+                            let d = p.distance(cursor);
+                            if d < best_dist {
+                                best_dist = d;
+                                hovered_pt = Some(pt);
+                            }
+                        }
+                    }
                 } else {
-                    lerp_color(
-                        Color32::from_rgb(0x14, 0xB8, 0xA6),
-                        Color32::from_rgb(0xF5, 0x9E, 0x0B),
-                        t / 0.65,
-                    )
-                };
-                let r_dot = base_r * (0.7 + 0.55 * t);
-                let p_upper = pos2(to_px(pt.j), to_py(pt.i));
-                let p_lower = pos2(to_px(pt.i), to_py(pt.j));
-                for p in [p_upper, p_lower] {
-                    painter.circle_filled(p, r_dot, col);
-                    if let Some(cursor) = ptr {
-                        let d = p.distance(cursor);
-                        if d < best_dist {
-                            best_dist = d;
-                            hovered_pt = Some(pt);
+                    let col = viridis_color(t);
+                    let r_dot = base_r * (0.72 + 0.50 * t);
+                    for p in [p_upper_left, p_lower_right] {
+                        painter.circle_filled(p, r_dot, col);
+                        if let Some(cursor) = ptr {
+                            let d = p.distance(cursor);
+                            if d < best_dist {
+                                best_dist = d;
+                                hovered_pt = Some(pt);
+                            }
                         }
                     }
                 }
             }
 
             if let Some(hp) = hovered_pt {
+                let lo = hp.i.min(hp.j);
+                let hi = hp.i.max(hp.j);
                 for (px_p, py_p) in [
-                    (to_px(hp.j), to_py(hp.i)),
-                    (to_px(hp.i), to_py(hp.j)),
+                    (to_px(lo), to_py(hi)),
+                    (to_px(hi), to_py(lo)),
                 ] {
-                    painter.circle_stroke(pos2(px_p, py_p), base_r + 3.0, Stroke::new(1.6_f32, pal.ink));
+                    painter.circle_stroke(pos2(px_p, py_p), base_r + 3.0, Stroke::new(1.6_f32, axis_ink));
                 }
             }
 
-            // Axis titles
             painter.text(
                 pos2(map_rect.center().x, map_rect.bottom() + 24.0),
                 Align2::CENTER_TOP,
-                "Residue Position j",
-                FontId::proportional(11.0),
-                pal.ink_secondary,
+                "residue position",
+                FontId::proportional(11.5),
+                axis_ink,
             );
 
-            // Vertical colorbar on the right
-            let bar_x = map_rect.right() + 16.0;
-            let bar_h = (side * 0.65).max(80.0);
-            let bar_top = map_rect.center().y - bar_h * 0.5;
-            let steps = 16usize;
-            for s in 0..steps {
-                let frac = 1.0 - (s as f32 / (steps - 1) as f32);
-                let c = if frac >= 0.65 {
-                    lerp_color(
-                        Color32::from_rgb(0xEC, 0x48, 0x99),
-                        Color32::from_rgb(0xEF, 0x44, 0x44),
-                        (frac - 0.65) / 0.35,
-                    )
-                } else {
-                    lerp_color(
-                        Color32::from_rgb(0x14, 0xB8, 0xA6),
-                        Color32::from_rgb(0xF5, 0x9E, 0x0B),
-                        frac / 0.65,
-                    )
-                };
-                let seg_y = bar_top + (s as f32 / steps as f32) * bar_h;
-                painter.rect_filled(
-                    Rect::from_min_size(pos2(bar_x, seg_y), vec2(12.0, bar_h / steps as f32 + 1.0)),
+            // Legend (PDB TP/FP mode) or Viridis colorbar (MSA-only mode)
+            if has_pdb_status && (tp_cnt + fp_cnt) > 0 {
+                let leg_x = map_rect.left() + 10.0;
+                let leg_y = map_rect.top() + 8.0;
+                let items = [
+                    (Color32::from_rgb(0x80, 0x80, 0x80), "Native PDB contacts"),
+                    (Color32::from_rgb(0x00, 0x80, 0x00), "True Positive (TP)"),
+                    (Color32::from_rgb(0xEE, 0x00, 0x00), "False Positive (FP)"),
+                ];
+                let leg_rect = Rect::from_min_size(pos2(leg_x, leg_y), vec2(148.0, 56.0));
+                painter.rect(
+                    leg_rect,
+                    CornerRadius::same(4),
+                    plot_bg.gamma_multiply(0.95),
+                    Stroke::new(0.9_f32, pal.border),
+                    egui::StrokeKind::Inside,
+                );
+                for (li, (col, lbl)) in items.iter().enumerate() {
+                    let cy = leg_y + 11.0 + (li as f32) * 16.0;
+                    painter.circle_filled(pos2(leg_x + 12.0, cy), 4.0, *col);
+                    painter.text(
+                        pos2(leg_x + 22.0, cy),
+                        Align2::LEFT_CENTER,
+                        *lbl,
+                        FontId::proportional(10.0),
+                        axis_ink,
+                    );
+                }
+            } else {
+                let bar_x = map_rect.right() + 16.0;
+                let bar_h = (side * 0.68).max(80.0);
+                let bar_top = map_rect.center().y - bar_h * 0.5;
+                let steps = 20usize;
+                for s in 0..steps {
+                    let frac = 1.0 - (s as f32 / (steps - 1) as f32);
+                    let c = viridis_color(frac);
+                    let seg_y = bar_top + (s as f32 / steps as f32) * bar_h;
+                    painter.rect_filled(
+                        Rect::from_min_size(pos2(bar_x, seg_y), vec2(12.0, bar_h / steps as f32 + 1.0)),
+                        CornerRadius::ZERO,
+                        c,
+                    );
+                }
+                painter.rect_stroke(
+                    Rect::from_min_size(pos2(bar_x, bar_top), vec2(12.0, bar_h)),
                     CornerRadius::ZERO,
-                    c,
+                    Stroke::new(0.8_f32, spine_col),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    pos2(bar_x + 16.0, bar_top),
+                    Align2::LEFT_TOP,
+                    format!("{max_score:.2}"),
+                    FontId::monospace(9.5),
+                    axis_ink,
+                );
+                painter.text(
+                    pos2(bar_x + 16.0, bar_top + bar_h),
+                    Align2::LEFT_BOTTOM,
+                    "0.00",
+                    FontId::monospace(9.5),
+                    muted_ink,
                 );
             }
-            painter.text(
-                pos2(bar_x + 16.0, bar_top),
-                Align2::LEFT_TOP,
-                format!("{max_score:.2}"),
-                FontId::monospace(9.5),
-                pal.ink,
-            );
-            painter.text(
-                pos2(bar_x + 16.0, bar_top + bar_h),
-                Align2::LEFT_BOTTOM,
-                "0.00",
-                FontId::monospace(9.5),
-                pal.ink_secondary,
-            );
         });
 
     ui.add_space(4.0);
     let hover_txt = if let Some(hp) = hovered_pt {
-        format!(
-            "Rank #{} · {}{} ↔ {}{} · |i−j| = {} · DCA APC: {:.4} · MI: {:.3} bits",
-            hp.rank, hp.aa_i, hp.i, hp.aa_j, hp.j, hp.sep, hp.score, hp.mi
-        )
+        if let Some(d) = hp.pdb_dist {
+            format!(
+                "Rank #{} · {}{} ↔ {}{} · |i−j| = {} · DCA APC: {:.4} · PDB dist: {:.2} Å ({})",
+                hp.rank, hp.aa_i, hp.i, hp.aa_j, hp.j, hp.sep, hp.score, d, hp.status
+            )
+        } else {
+            format!(
+                "Rank #{} · {}{} ↔ {}{} · |i−j| = {} · DCA APC: {:.4} · MI: {:.3} bits",
+                hp.rank, hp.aa_i, hp.i, hp.aa_j, hp.j, hp.sep, hp.score, hp.mi
+            )
+        }
     } else {
-        "Hover any predicted contact dot to inspect residue pair, sequence separation |i−j|, and DCA APC score.".to_string()
+        "Hover any predicted contact dot to inspect residue pair, sequence separation |i−j|, PDB distance, and DCA score.".to_string()
     };
     ui.label(RichText::new(hover_txt).size(11.5).color(pal.ink_secondary));
     export_req
@@ -5662,12 +6077,20 @@ pub fn draw_volcano_viewer(
 
     let mut up_cnt = 0usize;
     let mut down_cnt = 0usize;
+    let mut fc_only_cnt = 0usize;
+    let mut p_only_cnt = 0usize;
     let mut ns_cnt = 0usize;
     for pt in &pts {
-        if pt.padj <= padj_cut && pt.lfc >= lfc_cut {
+        let sig_p = pt.padj <= padj_cut;
+        let sig_fc = pt.lfc.abs() >= lfc_cut;
+        if sig_p && pt.lfc >= lfc_cut {
             up_cnt += 1;
-        } else if pt.padj <= padj_cut && pt.lfc <= -lfc_cut {
+        } else if sig_p && pt.lfc <= -lfc_cut {
             down_cnt += 1;
+        } else if sig_fc {
+            fc_only_cnt += 1;
+        } else if sig_p {
+            p_only_cnt += 1;
         } else {
             ns_cnt += 1;
         }
@@ -5702,6 +6125,10 @@ pub fn draw_volcano_viewer(
                 }
             }
         });
+        toolbar_group(ui, pal, "vol_theme", |ui| {
+            ui.selectable_value(&mut state.paper_theme, true, "Paper");
+            ui.selectable_value(&mut state.paper_theme, false, "Dark");
+        });
         toolbar_group(ui, pal, "vol_export", |ui| {
             let sig_total = up_cnt + down_cnt;
             if ui
@@ -5719,6 +6146,63 @@ pub fn draw_volcano_viewer(
                 }
                 export_req = Some(("significant_volcano_hits.tsv".to_string(), out));
             }
+            if ui
+                .small_button("Plot Script (.py)...")
+                .on_hover_text("Save a standalone Python script to reproduce this 300-DPI Volcano plot")
+                .clicked()
+            {
+                let mut tsv_buf = String::from("gene\tlog2FC\tpval\n");
+                for pt in &pts {
+                    tsv_buf.push_str(&format!("{}\t{}\t{}\n", pt.gene, pt.lfc, pt.padj));
+                }
+                let script = format!(
+                    "#!/usr/bin/env python3\n\
+\"\"\"Standalone EnhancedVolcano-style Differential Expression Volcano Plot.\n\n\
+Generated by LocalBiolab. Requires: pip install matplotlib numpy\n\
+Run directly (data embedded from your current interactive view): python reproduce_volcano_plot.py\n\
+\"\"\"\n\n\
+import math\n\
+from pathlib import Path\n\
+import matplotlib.pyplot as plt\n\
+import numpy as np\n\n\
+HERE = Path(__file__).resolve().parent\n\
+LFC_CUTOFF = {lfc_cut:.3}\n\
+PVAL_CUTOFF = {padj_cut:.6}\n\
+RAW_TSV = '''{tsv_buf}'''\n\n\
+genes, lfcs, pvals = [], [], []\n\
+for line in RAW_TSV.strip().splitlines()[1:]:\n\
+    g, x, p = line.split(\"\\t\")\n\
+    genes.append(g); lfcs.append(float(x)); pvals.append(float(p))\n\n\
+lfc = np.asarray(lfcs, dtype=float)\n\
+pv = np.asarray(pvals, dtype=float)\n\
+nlogp = -np.log10(np.clip(pv, 1e-300, 1.0))\n\n\
+sig_p = pv <= PVAL_CUTOFF\n\
+up = sig_p & (lfc >= LFC_CUTOFF)\n\
+dn = sig_p & (lfc <= -LFC_CUTOFF)\n\
+fc_only = (~sig_p) & (np.abs(lfc) >= LFC_CUTOFF)\n\
+p_only = sig_p & (np.abs(lfc) < LFC_CUTOFF)\n\
+ns = ~(up | dn | fc_only | p_only)\n\n\
+plt.rcParams.update({{\"figure.dpi\": 300, \"savefig.dpi\": 300, \"font.family\": \"sans-serif\", \"svg.fonttype\": \"none\"}})\n\
+fig, ax = plt.subplots(figsize=(8.6, 7.0), dpi=300, facecolor=\"#FFFFFF\")\n\
+ax.spines[\"top\"].set_visible(False); ax.spines[\"right\"].set_visible(False)\n\
+ax.grid(True, color=\"#E2E8F0\", lw=0.6, zorder=0)\n\
+ax.scatter(lfc[ns], nlogp[ns], s=16, c=\"#94A3B8\", alpha=0.45, label=f\"NS ({{int(ns.sum())}})\")\n\
+ax.scatter(lfc[fc_only], nlogp[fc_only], s=20, c=\"#2E7D32\", alpha=0.60, label=f\"|log2FC| only ({{int(fc_only.sum())}})\")\n\
+ax.scatter(lfc[p_only], nlogp[p_only], s=20, c=\"#2563EB\", alpha=0.62, label=f\"P-val only ({{int(p_only.sum())}})\")\n\
+ax.scatter(lfc[dn], nlogp[dn], s=26, c=\"#0284C7\", alpha=0.88, edgecolors=\"#FFFFFF\", lw=0.35, label=f\"Down ({{int(dn.sum())}})\")\n\
+ax.scatter(lfc[up], nlogp[up], s=26, c=\"#DC2626\", alpha=0.88, edgecolors=\"#FFFFFF\", lw=0.35, label=f\"Up ({{int(up.sum())}})\")\n\
+ax.axvline(LFC_CUTOFF, color=\"#334155\", ls=\"--\", lw=0.9)\n\
+ax.axvline(-LFC_CUTOFF, color=\"#334155\", ls=\"--\", lw=0.9)\n\
+ax.axhline(-math.log10(PVAL_CUTOFF), color=\"#334155\", ls=\"--\", lw=0.9)\n\
+ax.set_xlabel(r\"$\\log_2$ Fold Change\", fontsize=11.5, fontweight=\"bold\")\n\
+ax.set_ylabel(r\"$-\\log_{{10}}$ (Adjusted P-value)\", fontsize=11.5, fontweight=\"bold\")\n\
+ax.set_title(\"Differential Expression Volcano Plot\", fontsize=12.5, fontweight=\"bold\", pad=24)\n\
+ax.legend(bbox_to_anchor=(0.5, 1.01), loc=\"lower center\", ncol=5, frameon=False, fontsize=8.4)\n\
+fig.savefig(HERE / \"volcano_plot.png\", dpi=300, facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n\
+fig.savefig(HERE / \"volcano_plot.svg\", facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n",
+                );
+                export_req = Some(("reproduce_volcano_plot.py".to_string(), script));
+            }
         });
     });
 
@@ -5728,6 +6212,8 @@ pub fn draw_volcano_viewer(
         draw_kpi_pill(ui, pal, "Total", &format!("{}", pts.len()), false);
         draw_kpi_pill(ui, pal, "Up", &format!("{up_cnt}"), up_cnt > 0);
         draw_kpi_pill(ui, pal, "Down", &format!("{down_cnt}"), down_cnt > 0);
+        draw_kpi_pill(ui, pal, "|log2FC| only", &format!("{fc_only_cnt}"), false);
+        draw_kpi_pill(ui, pal, "P-val only", &format!("{p_only_cnt}"), false);
         draw_kpi_pill(ui, pal, "NS", &format!("{ns_cnt}"), false);
     });
     ui.add_space(6.0);
@@ -5743,12 +6229,19 @@ pub fn draw_volcano_viewer(
         .map(|p| p.neg_log10)
         .fold(2.0_f64, f64::max)
         .max(y_cut + 0.5)
-        * 1.12;
+        * 1.14;
 
     let mut hovered: Option<(usize, Pos2)> = None;
+    let (frame_bg, plot_bg, axis_ink, muted_ink, grid_col) =
+        plot_canvas_colors(pal, state.paper_theme);
+    let spine_col = if state.paper_theme {
+        Color32::from_rgb(0x11, 0x18, 0x27)
+    } else {
+        pal.border_strong
+    };
 
     egui::Frame::new()
-        .fill(pal.bg_input)
+        .fill(frame_bg)
         .stroke(Stroke::new(1.0_f32, pal.border))
         .corner_radius(6)
         .inner_margin(Margin::same(10))
@@ -5756,17 +6249,17 @@ pub fn draw_volcano_viewer(
             let avail = ui.available_size();
             let total_w = if avail.x.is_finite() { avail.x.clamp(280.0, 960.0) } else { 560.0 };
             let total_h = if avail.y.is_finite() {
-                (avail.y - 36.0).clamp(240.0, 460.0)
+                (avail.y - 36.0).clamp(250.0, 480.0)
             } else {
-                340.0
+                360.0
             };
             let (rect, _) = ui.allocate_exact_size(vec2(total_w, total_h), Sense::hover());
             let painter = ui.painter_at(rect);
 
-            let pad_l = 48.0;
+            let pad_l = 52.0;
             let pad_r = 22.0;
-            let pad_t = 18.0;
-            let pad_b = 34.0;
+            let pad_t = 28.0;
+            let pad_b = 38.0;
             let plot = Rect::from_min_max(
                 pos2(rect.left() + pad_l, rect.top() + pad_t),
                 pos2(
@@ -5775,8 +6268,9 @@ pub fn draw_volcano_viewer(
                 ),
             );
 
-            painter.rect_filled(plot, 3.0, pal.bg_panel);
-            painter.rect_stroke(plot, 3.0, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+            painter.rect_filled(plot, 0.0, plot_bg);
+            painter.line_segment([plot.left_top(), plot.left_bottom()], Stroke::new(1.0_f32, spine_col));
+            painter.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0_f32, spine_col));
 
             let to_px = |x: f64| -> f32 {
                 let frac = ((x + max_abs_x) / (2.0 * max_abs_x)).clamp(0.0, 1.0) as f32;
@@ -5787,13 +6281,31 @@ pub fn draw_volcano_viewer(
                 plot.bottom() - frac * plot.height()
             };
 
-            // Grid & cutoff dashed guides
-            let x_zero = to_px(0.0);
-            painter.line_segment(
-                [pos2(x_zero, plot.top()), pos2(x_zero, plot.bottom())],
-                Stroke::new(0.8_f32, pal.border_strong.gamma_multiply(0.55)),
-            );
-            let cut_stroke = Stroke::new(1.1_f32, pal.warn.gamma_multiply(0.8));
+            // Grid lines + ticks
+            for &frac in &[0.0_f64, 0.25, 0.5, 0.75, 1.0] {
+                let xv = -max_abs_x + frac * 2.0 * max_abs_x;
+                let px = to_px(xv);
+                painter.line_segment([pos2(px, plot.top()), pos2(px, plot.bottom())], Stroke::new(0.7_f32, grid_col));
+                painter.text(
+                    pos2(px, plot.bottom() + 6.0),
+                    Align2::CENTER_TOP,
+                    format!("{xv:.1}"),
+                    FontId::monospace(9.5),
+                    muted_ink,
+                );
+                let yv = frac * max_y;
+                let py = to_py(yv);
+                painter.line_segment([pos2(plot.left(), py), pos2(plot.right(), py)], Stroke::new(0.7_f32, grid_col));
+                painter.text(
+                    pos2(plot.left() - 6.0, py),
+                    Align2::RIGHT_CENTER,
+                    format!("{yv:.1}"),
+                    FontId::monospace(9.5),
+                    muted_ink,
+                );
+            }
+
+            let cut_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x47, 0x55, 0x69));
             if lfc_cut > 0.0 {
                 let x_hi = to_px(lfc_cut);
                 let x_lo = to_px(-lfc_cut);
@@ -5803,46 +6315,50 @@ pub fn draw_volcano_viewer(
             let y_thr = to_py(y_cut);
             draw_dashed_segment(&painter, pos2(plot.left(), y_thr), pos2(plot.right(), y_thr), cut_stroke);
 
-            // Axes ticks
-            for &frac in &[0.0_f64, 0.25, 0.5, 0.75, 1.0] {
-                let xv = -max_abs_x + frac * 2.0 * max_abs_x;
-                let px = to_px(xv);
+            let col_up = Color32::from_rgb(0xDC, 0x26, 0x26);
+            let col_down = Color32::from_rgb(0x02, 0x84, 0xC7);
+            let col_fc = Color32::from_rgb(0x2E, 0x7D, 0x32);
+            let col_pval = Color32::from_rgb(0x25, 0x63, 0xEB);
+            let col_ns = Color32::from_rgb(0x94, 0xA3, 0xB8).gamma_multiply(0.55);
+
+            // Legend row above plot
+            let leg_items = [
+                (col_ns, "NS"),
+                (col_fc, "|log2FC|"),
+                (col_pval, "P-val"),
+                (col_down, "Down"),
+                (col_up, "Up"),
+            ];
+            let mut lx_leg = plot.center().x - 165.0;
+            for (c, lbl) in leg_items {
+                painter.circle_filled(pos2(lx_leg, rect.top() + 8.0), 3.6, c);
                 painter.text(
-                    pos2(px, plot.bottom() + 6.0),
-                    Align2::CENTER_TOP,
-                    format!("{xv:.1}"),
-                    FontId::monospace(9.5),
-                    pal.ink_secondary,
+                    pos2(lx_leg + 7.0, rect.top() + 8.0),
+                    Align2::LEFT_CENTER,
+                    lbl,
+                    FontId::proportional(9.5),
+                    muted_ink,
                 );
-                let yv = frac * max_y;
-                let py = to_py(yv);
-                painter.text(
-                    pos2(plot.left() - 6.0, py),
-                    Align2::RIGHT_CENTER,
-                    format!("{yv:.1}"),
-                    FontId::monospace(9.5),
-                    pal.ink_secondary,
-                );
+                lx_leg += 68.0;
             }
 
-            let col_up = Color32::from_rgb(0xEF, 0x44, 0x44);
-            let col_down = Color32::from_rgb(0x38, 0xBD, 0xF8);
-            let col_ns = pal.ink_secondary.gamma_multiply(0.5);
             let ptr = ui.ctx().pointer_hover_pos();
             let mut best_dist = 14.0_f32;
-
             for (idx, pt) in pts.iter().enumerate() {
                 let pos = pos2(to_px(pt.lfc), to_py(pt.neg_log10));
-                let is_up = pt.padj <= padj_cut && pt.lfc >= lfc_cut;
-                let is_down = pt.padj <= padj_cut && pt.lfc <= -lfc_cut;
-                let col = if is_up {
-                    col_up
-                } else if is_down {
-                    col_down
+                let sig_p = pt.padj <= padj_cut;
+                let sig_fc = pt.lfc.abs() >= lfc_cut;
+                let (col, r) = if sig_p && pt.lfc >= lfc_cut {
+                    (col_up, 4.3)
+                } else if sig_p && pt.lfc <= -lfc_cut {
+                    (col_down, 4.3)
+                } else if sig_fc {
+                    (col_fc, 3.4)
+                } else if sig_p {
+                    (col_pval, 3.4)
                 } else {
-                    col_ns
+                    (col_ns, 2.8)
                 };
-                let r = if is_up || is_down { 4.2 } else { 3.0 };
                 painter.circle_filled(pos, r, col);
                 if let Some(c) = ptr {
                     let d = pos.distance(c);
@@ -5853,7 +6369,7 @@ pub fn draw_volcano_viewer(
                 }
             }
 
-            // Label top 10 significant points
+            // Repel top 12 significant gene labels so labels never collide
             let mut sig_idx: Vec<usize> = pts
                 .iter()
                 .enumerate()
@@ -5865,36 +6381,78 @@ pub fn draw_volcano_viewer(
                 let sb = pts[b].neg_log10 + 0.25 * pts[b].lfc.abs();
                 sb.partial_cmp(&sa).unwrap_or(Ordering::Equal)
             });
-            for &idx in sig_idx.iter().take(10) {
-                let pt = &pts[idx];
-                let p = pos2(to_px(pt.lfc), to_py(pt.neg_log10));
-                painter.text(
-                    pos2(p.x, (p.y - 7.0).max(plot.top() + 8.0)),
-                    Align2::CENTER_BOTTOM,
-                    &pt.gene,
-                    FontId::proportional(10.0),
-                    pal.ink,
-                );
+            sig_idx.truncate(12);
+            if !sig_idx.is_empty() {
+                let mut anchors = Vec::with_capacity(sig_idx.len());
+                let mut lpos = Vec::with_capacity(sig_idx.len());
+                let mut half_w = Vec::with_capacity(sig_idx.len());
+                for (k, &idx) in sig_idx.iter().enumerate() {
+                    let pt = &pts[idx];
+                    let a = pos2(to_px(pt.lfc), to_py(pt.neg_log10));
+                    anchors.push(a);
+                    let nudge_x = if k % 2 == 0 { 8.0 } else { -8.0 };
+                    lpos.push(pos2(
+                        (a.x + nudge_x).clamp(plot.left() + 26.0, plot.right() - 26.0),
+                        (a.y - 16.0).clamp(plot.top() + 10.0, plot.bottom() - 10.0),
+                    ));
+                    half_w.push((pt.gene.len() as f32 * 3.1 + 6.0).clamp(16.0, 56.0));
+                }
+                let half_h = 8.0_f32;
+                for _ in 0..40 {
+                    for a_i in 0..lpos.len() {
+                        for b_i in (a_i + 1)..lpos.len() {
+                            let need_x = half_w[a_i] + half_w[b_i] + 4.0;
+                            let need_y = half_h * 2.0 + 3.0;
+                            let ox = need_x - (lpos[a_i].x - lpos[b_i].x).abs();
+                            let oy = need_y - (lpos[a_i].y - lpos[b_i].y).abs();
+                            if ox > 0.0 && oy > 0.0 {
+                                if oy <= ox {
+                                    let sgn = if lpos[a_i].y >= lpos[b_i].y { 1.0 } else { -1.0 };
+                                    lpos[a_i].y += sgn * 0.52 * oy;
+                                    lpos[b_i].y -= sgn * 0.52 * oy;
+                                } else {
+                                    let sgn = if lpos[a_i].x >= lpos[b_i].x { 1.0 } else { -1.0 };
+                                    lpos[a_i].x += sgn * 0.52 * ox;
+                                    lpos[b_i].x -= sgn * 0.52 * ox;
+                                }
+                            }
+                        }
+                        lpos[a_i].x = lpos[a_i].x.clamp(plot.left() + half_w[a_i], plot.right() - half_w[a_i]);
+                        lpos[a_i].y = lpos[a_i].y.clamp(plot.top() + half_h, plot.bottom() - half_h);
+                    }
+                }
+                for (k, &idx) in sig_idx.iter().enumerate() {
+                    painter.line_segment(
+                        [anchors[k], lpos[k]],
+                        Stroke::new(0.7_f32, Color32::from_rgb(0x64, 0x74, 0x8B)),
+                    );
+                    painter.text(
+                        lpos[k],
+                        Align2::CENTER_CENTER,
+                        &pts[idx].gene,
+                        FontId::proportional(10.0),
+                        axis_ink,
+                    );
+                }
             }
 
-            if let Some((idx, hpos)) = hovered {
-                painter.circle_stroke(hpos, 6.5, Stroke::new(1.6_f32, pal.ink));
-                let _ = idx;
+            if let Some((_idx, hpos)) = hovered {
+                painter.circle_stroke(hpos, 6.5, Stroke::new(1.6_f32, axis_ink));
             }
 
             painter.text(
-                pos2(plot.center().x, plot.bottom() + 20.0),
+                pos2(plot.center().x, plot.bottom() + 22.0),
                 Align2::CENTER_TOP,
                 "log2 Fold Change",
-                FontId::proportional(10.5),
-                pal.ink_secondary,
+                FontId::proportional(11.0),
+                axis_ink,
             );
             painter.text(
-                pos2(plot.left() + 6.0, plot.top() + 6.0),
+                pos2(plot.left() + 8.0, plot.top() + 6.0),
                 Align2::LEFT_TOP,
                 "-log10(Adj. p-value)",
                 FontId::proportional(10.0),
-                pal.ink_secondary,
+                muted_ink,
             );
         });
 
@@ -5912,17 +6470,532 @@ pub fn draw_volcano_viewer(
     export_req
 }
 
+pub fn is_length_distribution_tsv(filename: &str, content: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    if lower.contains("length_bins") || lower.contains("sequence_lengths") {
+        return true;
+    }
+    let first_line = content.lines().next().unwrap_or("");
+    let has_tab = first_line.contains('\t');
+    has_tab
+        && ((first_line.contains("range_label") && first_line.contains("share_pct"))
+            || (first_line.contains("sequence_id") && first_line.contains("raw_length")))
+}
+
+pub fn draw_length_histogram_viewer(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    filename: &str,
+    content: &str,
+    state: &mut TableViewState,
+) -> Option<(String, String)> {
+    let Some(table) = parse_structured_table(filename, content) else {
+        return draw_table_viewer(ui, pal, filename, content, state);
+    };
+
+    struct HistBin {
+        lo: f64,
+        hi: f64,
+        freq_pct: f64,
+        count: usize,
+        label: String,
+    }
+
+    let mut bins: Vec<HistBin> = Vec::new();
+    let mut total_seqs = 0usize;
+    let mut weighted_sum = 0.0_f64;
+
+    if let (Some(c_seq), Some(c_len)) = (
+        find_col(&table.headers, "sequence_id"),
+        find_col(&table.headers, "length"),
+    ) {
+        let _ = c_seq;
+        let lengths: Vec<f64> = table
+            .rows
+            .iter()
+            .filter_map(|r| r.get(c_len).and_then(|s| s.parse::<f64>().ok()))
+            .filter(|v| v.is_finite())
+            .collect();
+        if lengths.is_empty() {
+            return draw_table_viewer(ui, pal, filename, content, state);
+        }
+        total_seqs = lengths.len();
+        weighted_sum = lengths.iter().sum();
+        let min_v = lengths.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_v = lengths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let span = (max_v - min_v).max(20.0);
+        let n_bins = 16usize;
+        let start = if max_v == min_v { (min_v - 10.0).max(0.0) } else { min_v };
+        let bw = span / (n_bins as f64);
+        for b in 0..n_bins {
+            let lo = start + (b as f64) * bw;
+            let hi = start + ((b + 1) as f64) * bw;
+            let cnt = lengths
+                .iter()
+                .filter(|&&v| if b + 1 == n_bins { v >= lo && v <= hi } else { v >= lo && v < hi })
+                .count();
+            bins.push(HistBin {
+                lo,
+                hi,
+                freq_pct: 100.0 * (cnt as f64) / (total_seqs as f64),
+                count: cnt,
+                label: format!("{lo:.0}-{hi:.0}"),
+            });
+        }
+    } else if let (Some(c_lbl), Some(c_cnt), Some(c_pct)) = (
+        find_col(&table.headers, "range_label"),
+        find_col(&table.headers, "sequence_count"),
+        find_col(&table.headers, "share_pct"),
+    ) {
+        let c_min = find_col(&table.headers, "min_len");
+        let c_max = find_col(&table.headers, "max_len");
+        for (idx, r) in table.rows.iter().enumerate() {
+            let cnt = r.get(c_cnt).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+            let pct = r.get(c_pct).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let lo_opt = c_min.and_then(|c| r.get(c)).and_then(|s| s.parse::<f64>().ok());
+            let hi_opt = c_max.and_then(|c| r.get(c)).and_then(|s| s.parse::<f64>().ok());
+            let (lo, hi) = match (lo_opt, hi_opt) {
+                (Some(a), Some(b)) => (a, b.max(a + 1.0)),
+                (Some(a), None) => (a, a + 40.0),
+                (None, Some(b)) => ((b - 40.0).max(0.0), b),
+                (None, None) => ((idx as f64) * 40.0, ((idx + 1) as f64) * 40.0),
+            };
+            total_seqs += cnt;
+            weighted_sum += 0.5 * (lo + hi) * (cnt as f64);
+            bins.push(HistBin {
+                lo,
+                hi,
+                freq_pct: pct,
+                count: cnt,
+                label: r.get(c_lbl).cloned().unwrap_or_default(),
+            });
+        }
+    } else {
+        return draw_table_viewer(ui, pal, filename, content, state);
+    }
+
+    if bins.is_empty() {
+        return draw_table_viewer(ui, pal, filename, content, state);
+    }
+
+    let min_x = bins.iter().map(|b| b.lo).fold(f64::INFINITY, f64::min).max(0.0);
+    let max_x = bins.iter().map(|b| b.hi).fold(f64::NEG_INFINITY, f64::max).max(min_x + 1.0);
+    let mean_x = if total_seqs > 0 { weighted_sum / (total_seqs as f64) } else { 0.5 * (min_x + max_x) };
+
+    if state.hist_lower_bound <= 0.0 {
+        state.hist_lower_bound = (min_x + 0.12 * (max_x - min_x)) as f32;
+    }
+    if state.hist_upper_bound <= 0.0 {
+        state.hist_upper_bound = (max_x - 0.12 * (max_x - min_x)) as f32;
+    }
+
+    let mut export_req: Option<(String, String)> = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        toolbar_group(ui, pal, "hist_bounds", |ui| {
+            ui.label(RichText::new("Lower:").size(11.5).color(pal.ink_secondary));
+            ui.add_sized(
+                [75.0, 18.0],
+                egui::Slider::new(&mut state.hist_lower_bound, (min_x as f32)..=(max_x as f32)).show_value(false),
+            );
+            ui.label(RichText::new(format!("{:.0}", state.hist_lower_bound)).monospace().size(11.0));
+            ui.separator();
+            ui.label(RichText::new("Upper:").size(11.5).color(pal.ink_secondary));
+            ui.add_sized(
+                [75.0, 18.0],
+                egui::Slider::new(&mut state.hist_upper_bound, (min_x as f32)..=(max_x as f32)).show_value(false),
+            );
+            ui.label(RichText::new(format!("{:.0}", state.hist_upper_bound)).monospace().size(11.0));
+        });
+
+        toolbar_group(ui, pal, "hist_theme", |ui| {
+            ui.selectable_value(&mut state.paper_theme, true, "Paper");
+            ui.selectable_value(&mut state.paper_theme, false, "Dark");
+        });
+
+        toolbar_group(ui, pal, "hist_export", |ui| {
+            if ui
+                .small_button("Plot Script (.py)...")
+                .on_hover_text("Save a standalone Python script to reproduce this 300-DPI histogram")
+                .clicked()
+            {
+                let script = format!(
+                    "#!/usr/bin/env python3\n\
+\"\"\"Standalone reproduction script for the Histogram of Sequence Lengths (% Frequency).\n\n\
+Generated by LocalBiolab. Requires: pip install matplotlib numpy\n\
+Place next to sequence_lengths.tsv (or length_bins.tsv) and run: python reproduce_seq_stats_distribution.py\n\
+\"\"\"\n\n\
+from pathlib import Path\n\
+import matplotlib.pyplot as plt\n\
+import numpy as np\n\n\
+HERE = Path(__file__).resolve().parent\n\
+len_tsv = HERE / \"sequence_lengths.tsv\"\n\
+arr = np.loadtxt(len_tsv, delimiter=\"\\t\", skiprows=1, usecols=1)\n\
+weights = np.full(len(arr), 100.0 / max(1, len(arr)))\n\
+mean_val = float(np.mean(arr))\n\
+lower_bound = {lo:.0}\n\
+upper_bound = {hi:.0}\n\n\
+plt.rcParams.update({{\"figure.dpi\": 300, \"savefig.dpi\": 300, \"font.family\": \"sans-serif\", \"svg.fonttype\": \"none\"}})\n\
+fig, ax = plt.subplots(figsize=(10.2, 5.6), dpi=300, facecolor=\"#FFFFFF\")\n\
+ax.set_axisbelow(True)\n\
+ax.grid(axis=\"both\", color=\"#B0B0B0\", lw=0.7, alpha=0.75, zorder=0)\n\
+ax.hist(arr, bins=24, weights=weights, color=\"#82CBEB\", edgecolor=\"#000000\", lw=0.95, zorder=3)\n\
+ax.axvline(mean_val, color=\"#EE0000\", ls=\"--\", lw=2.0, label=f\"Average: {{mean_val:.2f}}\", zorder=4)\n\
+ax.axvline(lower_bound, color=\"#800080\", ls=\":\", lw=1.9, label=f\"Lower Bound: {{lower_bound}}\", zorder=4)\n\
+ax.axvline(upper_bound, color=\"#800080\", ls=\":\", lw=1.9, label=f\"Upper Bound: {{upper_bound}}\", zorder=4)\n\
+ax.set_xlabel(\"Sequence Length\", fontsize=11.0)\n\
+ax.set_ylabel(\"% Frequency\", fontsize=11.0)\n\
+ax.set_title(\"Histogram of Sequence Lengths\", fontsize=12.5, fontweight=\"bold\")\n\
+ax.legend(loc=\"upper right\", frameon=True, facecolor=\"#FFFFFF\", edgecolor=\"#CCCCCC\", fontsize=9.2)\n\
+fig.savefig(HERE / \"seq_stats_distribution.png\", dpi=300, facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n\
+fig.savefig(HERE / \"seq_stats_distribution.svg\", facecolor=\"#FFFFFF\", bbox_inches=\"tight\")\n",
+                    lo = state.hist_lower_bound,
+                    hi = state.hist_upper_bound,
+                );
+                export_req = Some(("reproduce_seq_stats_distribution.py".to_string(), script));
+            }
+        });
+    });
+
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        draw_kpi_pill(ui, pal, "Sequences", &format!("{total_seqs}"), false);
+        draw_kpi_pill(ui, pal, "Average", &format!("{mean_x:.2}"), true);
+        draw_kpi_pill(
+            ui,
+            pal,
+            "Bounds",
+            &format!("{:.0} – {:.0}", state.hist_lower_bound, state.hist_upper_bound),
+            false,
+        );
+    });
+    ui.add_space(6.0);
+
+    let max_freq = bins.iter().map(|b| b.freq_pct).fold(5.0_f64, f64::max) * 1.15;
+    let (frame_bg, plot_bg, axis_ink, muted_ink, grid_col) =
+        plot_canvas_colors(pal, state.paper_theme);
+    let spine_col = if state.paper_theme {
+        Color32::from_rgb(0x11, 0x18, 0x27)
+    } else {
+        pal.border_strong
+    };
+    let mut hovered_bin: Option<&HistBin> = None;
+
+    egui::Frame::new()
+        .fill(frame_bg)
+        .stroke(Stroke::new(1.0_f32, pal.border))
+        .corner_radius(6)
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            let avail = ui.available_size();
+            let total_w = if avail.x.is_finite() { avail.x.clamp(280.0, 960.0) } else { 580.0 };
+            let total_h = if avail.y.is_finite() {
+                (avail.y - 36.0).clamp(240.0, 440.0)
+            } else {
+                330.0
+            };
+            let (rect, resp) = ui.allocate_exact_size(vec2(total_w, total_h), Sense::hover());
+            let painter = ui.painter_at(rect);
+
+            let pad_l = 52.0;
+            let pad_r = 22.0;
+            let pad_t = 28.0;
+            let pad_b = 38.0;
+            let plot = Rect::from_min_max(
+                pos2(rect.left() + pad_l, rect.top() + pad_t),
+                pos2(
+                    (rect.right() - pad_r).max(rect.left() + pad_l + 60.0),
+                    (rect.bottom() - pad_b).max(rect.top() + pad_t + 60.0),
+                ),
+            );
+            painter.rect(
+                plot,
+                CornerRadius::ZERO,
+                plot_bg,
+                Stroke::new(1.0_f32, spine_col),
+                egui::StrokeKind::Inside,
+            );
+
+            let to_px = |x: f64| -> f32 {
+                let frac = ((x - min_x) / (max_x - min_x).max(1.0)).clamp(0.0, 1.0) as f32;
+                plot.left() + frac * plot.width()
+            };
+            let to_py = |y: f64| -> f32 {
+                let frac = (y / max_freq).clamp(0.0, 1.0) as f32;
+                plot.bottom() - frac * plot.height()
+            };
+
+            for step in 0..=5 {
+                let frac = step as f64 / 5.0;
+                let xv = min_x + frac * (max_x - min_x);
+                let gx = to_px(xv);
+                painter.line_segment([pos2(gx, plot.top()), pos2(gx, plot.bottom())], Stroke::new(0.7_f32, grid_col));
+                painter.text(pos2(gx, plot.bottom() + 6.0), Align2::CENTER_TOP, format!("{xv:.0}"), FontId::monospace(9.5), muted_ink);
+
+                let yv = frac * max_freq;
+                let gy = to_py(yv);
+                painter.line_segment([pos2(plot.left(), gy), pos2(plot.right(), gy)], Stroke::new(0.7_f32, grid_col));
+                painter.text(pos2(plot.left() - 6.0, gy), Align2::RIGHT_CENTER, format!("{yv:.0}"), FontId::monospace(9.5), muted_ink);
+            }
+
+            let ptr = resp.hover_pos();
+            let sky_fill = Color32::from_rgb(0x82, 0xCB, 0xEB);
+            for b in &bins {
+                let x0 = to_px(b.lo);
+                let x1 = to_px(b.hi).max(x0 + 2.0);
+                let y0 = to_py(b.freq_pct);
+                let bar_rect = Rect::from_min_max(pos2(x0, y0), pos2(x1, plot.bottom()));
+                if ptr.map(|p| bar_rect.contains(p)).unwrap_or(false) {
+                    hovered_bin = Some(b);
+                }
+                painter.rect(
+                    bar_rect,
+                    CornerRadius::ZERO,
+                    sky_fill,
+                    Stroke::new(1.0_f32, Color32::from_rgb(0x00, 0x00, 0x00)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+
+            // Red dashed Average line + Purple dotted Lower/Upper bounds
+            let x_avg = to_px(mean_x);
+            draw_dashed_segment(&painter, pos2(x_avg, plot.top()), pos2(x_avg, plot.bottom()), Stroke::new(2.0_f32, Color32::from_rgb(0xEE, 0x00, 0x00)));
+            let x_lo = to_px(state.hist_lower_bound as f64);
+            let x_hi = to_px(state.hist_upper_bound as f64);
+            let bound_stroke = Stroke::new(1.8_f32, Color32::from_rgb(0x80, 0x00, 0x80));
+            draw_dashed_segment(&painter, pos2(x_lo, plot.top()), pos2(x_lo, plot.bottom()), bound_stroke);
+            draw_dashed_segment(&painter, pos2(x_hi, plot.top()), pos2(x_hi, plot.bottom()), bound_stroke);
+
+            // Title & Legend
+            painter.text(
+                pos2(plot.center().x, rect.top() + 4.0),
+                Align2::CENTER_TOP,
+                "Histogram of Sequence Lengths",
+                FontId::proportional(12.0),
+                axis_ink,
+            );
+            let leg_rect = Rect::from_min_size(pos2(plot.right() - 166.0, plot.top() + 8.0), vec2(158.0, 56.0));
+            painter.rect(
+                leg_rect,
+                CornerRadius::same(4),
+                plot_bg.gamma_multiply(0.94),
+                Stroke::new(0.9_f32, pal.border),
+                egui::StrokeKind::Inside,
+            );
+            let entries = [
+                (Color32::from_rgb(0xEE, 0x00, 0x00), format!("Average: {mean_x:.2}")),
+                (Color32::from_rgb(0x80, 0x00, 0x80), format!("Lower Bound: {:.0}", state.hist_lower_bound)),
+                (Color32::from_rgb(0x80, 0x00, 0x80), format!("Upper Bound: {:.0}", state.hist_upper_bound)),
+            ];
+            for (li, (col, txt)) in entries.iter().enumerate() {
+                let cy = leg_rect.top() + 12.0 + (li as f32) * 16.0;
+                painter.line_segment([pos2(leg_rect.left() + 8.0, cy), pos2(leg_rect.left() + 24.0, cy)], Stroke::new(2.0_f32, *col));
+                painter.text(pos2(leg_rect.left() + 30.0, cy), Align2::LEFT_CENTER, txt, FontId::proportional(9.8), axis_ink);
+            }
+
+            painter.text(pos2(plot.center().x, plot.bottom() + 22.0), Align2::CENTER_TOP, "Sequence Length", FontId::proportional(11.0), axis_ink);
+            painter.text(pos2(plot.left() + 8.0, plot.top() + 6.0), Align2::LEFT_TOP, "% Frequency", FontId::proportional(10.0), muted_ink);
+        });
+
+    ui.add_space(4.0);
+    let hover_txt = if let Some(hb) = hovered_bin {
+        format!("Bin {} · {} sequence(s) · {:.2}% frequency", hb.label, hb.count, hb.freq_pct)
+    } else {
+        "Hover any histogram bar to inspect bin sequence count and % frequency.".to_string()
+    };
+    ui.label(RichText::new(hover_txt).size(11.5).color(pal.ink_secondary));
+    export_req
+}
+
 fn format_json_scalar(val: &serde_json::Value) -> String {
     match val {
         serde_json::Value::Null => "null".to_string(),
         serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if f.fract().abs() < 1e-9 && f.abs() < 1e12 {
+                    format!("{}", f as i64)
+                } else {
+                    format!("{f:.4}").trim_end_matches('0').trim_end_matches('.').to_string()
+                }
+            } else {
+                n.to_string()
+            }
+        }
         serde_json::Value::String(s) => s.clone(),
         _ => String::new(),
     }
 }
 
-pub fn draw_json_summary_viewer(ui: &mut egui::Ui, pal: Palette, content: &str) {
+fn json_highlight_metric(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("verdict")
+        || k.contains("status")
+        || k.contains("pass")
+        || k.contains("identity")
+        || k.contains("rmsd")
+        || k.contains("mfe")
+        || k.contains("qed")
+        || k.contains("affinity")
+        || k.contains("score")
+}
+
+fn render_json_object_table(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    id_salt: (&str, &str),
+    obj: &serde_json::Map<String, serde_json::Value>,
+    query: &str,
+) {
+    egui::Grid::new(id_salt)
+        .striped(true)
+        .spacing(vec2(14.0, 5.0))
+        .show(ui, |ui| {
+            for (sk, sv) in obj {
+                let key_lbl = pretty_header_name(sk);
+                let val_str = if sv.is_object() || sv.is_array() {
+                    serde_json::to_string(sv).unwrap_or_default()
+                } else {
+                    format_json_scalar(sv)
+                };
+                if !query.is_empty()
+                    && !sk.to_ascii_lowercase().contains(query)
+                    && !key_lbl.to_ascii_lowercase().contains(query)
+                    && !val_str.to_ascii_lowercase().contains(query)
+                {
+                    continue;
+                }
+                ui.label(
+                    RichText::new(key_lbl)
+                        .font(semibold_font(ui.ctx(), 11.5))
+                        .color(pal.ink_secondary),
+                );
+                let col = if val_str.eq_ignore_ascii_case("true") || val_str.eq_ignore_ascii_case("pass") {
+                    pal.accent_ink
+                } else if val_str.eq_ignore_ascii_case("false") || val_str.eq_ignore_ascii_case("fail") {
+                    pal.error
+                } else {
+                    pal.ink
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(val_str).size(11.5).color(col)).wrap(),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+fn render_json_array_section(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    sec_key: &str,
+    arr: &[serde_json::Value],
+    query: &str,
+) {
+    if arr.is_empty() {
+        ui.label(RichText::new("(empty list)").size(11.5).color(pal.ink_secondary));
+        return;
+    }
+    let all_objs = arr.iter().all(|v| v.is_object());
+    if all_objs {
+        let mut cols: Vec<String> = Vec::new();
+        for item in arr.iter().take(40) {
+            if let Some(m) = item.as_object() {
+                for k in m.keys() {
+                    if !cols.contains(k) && cols.len() < 10 {
+                        cols.push(k.clone());
+                    }
+                }
+            }
+        }
+        egui::ScrollArea::horizontal()
+            .id_salt(("json_arr_h", sec_key))
+            .show(ui, |ui| {
+                egui::Grid::new(("json_arr_grid", sec_key))
+                    .striped(true)
+                    .spacing(vec2(14.0, 5.0))
+                    .show(ui, |ui| {
+                        for c in &cols {
+                            ui.label(
+                                RichText::new(pretty_header_name(c))
+                                    .font(semibold_font(ui.ctx(), 11.5))
+                                    .color(pal.ink),
+                            );
+                        }
+                        ui.end_row();
+                        for item in arr.iter().take(200) {
+                            let Some(m) = item.as_object() else { continue };
+                            if !query.is_empty() {
+                                let hit = cols.iter().any(|c| {
+                                    m.get(c)
+                                        .map(|v| {
+                                            if v.is_object() || v.is_array() {
+                                                serde_json::to_string(v).unwrap_or_default()
+                                            } else {
+                                                format_json_scalar(v)
+                                            }
+                                            .to_ascii_lowercase()
+                                            .contains(query)
+                                        })
+                                        .unwrap_or(false)
+                                });
+                                if !hit {
+                                    continue;
+                                }
+                            }
+                            for c in &cols {
+                                let txt = match m.get(c) {
+                                    Some(v) if v.is_object() || v.is_array() => {
+                                        serde_json::to_string(v).unwrap_or_default()
+                                    }
+                                    Some(v) => format_json_scalar(v),
+                                    None => "—".to_string(),
+                                };
+                                let clipped = if txt.chars().count() > 48 {
+                                    format!("{}…", txt.chars().take(47).collect::<String>())
+                                } else {
+                                    txt
+                                };
+                                ui.label(RichText::new(clipped).size(11.5).color(pal.ink_secondary));
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+        if arr.len() > 200 {
+            ui.label(
+                RichText::new(format!("Showing first 200 of {} rows — switch to 'Raw text' for complete JSON.", arr.len()))
+                    .size(11.0)
+                    .color(pal.ink_secondary),
+            );
+        }
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for (idx, item) in arr.iter().take(120).enumerate() {
+                let s = if item.is_object() || item.is_array() {
+                    serde_json::to_string(item).unwrap_or_default()
+                } else {
+                    format_json_scalar(item)
+                };
+                if !query.is_empty() && !s.to_ascii_lowercase().contains(query) {
+                    continue;
+                }
+                draw_kpi_pill(ui, pal, &format!("#{}", idx + 1), &s, false);
+            }
+        });
+    }
+}
+
+pub fn draw_json_summary_viewer(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    filename: &str,
+    content: &str,
+    state: &mut TableViewState,
+) {
+    state.reset_for_file(filename);
     let parsed: Result<serde_json::Value, _> = serde_json::from_str(content);
     let Ok(root) = parsed else {
         ui.label(
@@ -5932,6 +7005,20 @@ pub fn draw_json_summary_viewer(ui: &mut egui::Ui, pal: Palette, content: &str) 
         );
         return;
     };
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Filter JSON:").size(11.5).color(pal.ink_secondary));
+        ui.add(
+            egui::TextEdit::singleline(&mut state.search_query)
+                .desired_width(240.0)
+                .hint_text("Search key or value..."),
+        );
+        if !state.search_query.is_empty() && ui.small_button("×").clicked() {
+            state.search_query.clear();
+        }
+    });
+    ui.add_space(8.0);
+    let q = state.search_query.trim().to_ascii_lowercase();
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -5943,7 +7030,14 @@ pub fn draw_json_summary_viewer(ui: &mut egui::Ui, pal: Palette, content: &str) 
                     if v.is_object() || v.is_array() {
                         nested.push((k, v));
                     } else {
-                        scalars.push((k, format_json_scalar(v)));
+                        let s = format_json_scalar(v);
+                        if q.is_empty()
+                            || k.to_ascii_lowercase().contains(&q)
+                            || pretty_header_name(k).to_ascii_lowercase().contains(&q)
+                            || s.to_ascii_lowercase().contains(&q)
+                        {
+                            scalars.push((k, s));
+                        }
                     }
                 }
 
@@ -5952,12 +7046,12 @@ pub fn draw_json_summary_viewer(ui: &mut egui::Ui, pal: Palette, content: &str) 
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                         for (k, v) in &scalars {
                             let label = pretty_header_name(k);
-                            let disp_v = if v.chars().count() > 42 {
-                                format!("{}…", v.chars().take(41).collect::<String>())
+                            let disp_v = if v.chars().count() > 48 {
+                                format!("{}…", v.chars().take(47).collect::<String>())
                             } else {
                                 v.clone()
                             };
-                            draw_kpi_pill(ui, pal, &label, &disp_v, false);
+                            draw_kpi_pill(ui, pal, &label, &disp_v, json_highlight_metric(k));
                         }
                     });
                     ui.add_space(10.0);
@@ -5972,27 +7066,36 @@ pub fn draw_json_summary_viewer(ui: &mut egui::Ui, pal: Palette, content: &str) 
                     } else {
                         String::new()
                     };
-                    egui::CollapsingHeader::new(format!("{title}{suffix}"))
-                        .id_salt(("json_sec", k))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            let pretty = serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string());
-                            egui::Frame::new()
-                                .fill(pal.bg_input)
-                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                .corner_radius(5)
-                                .inner_margin(Margin::same(8))
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(pretty).monospace().size(11.5).color(pal.ink),
-                                        )
-                                        .selectable(true),
-                                    );
-                                });
-                        });
-                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new(
+                        RichText::new(format!("{title}{suffix}"))
+                            .font(semibold_font(ui.ctx(), 12.5))
+                            .color(pal.ink),
+                    )
+                    .id_salt(("json_sec", k))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .fill(pal.bg_input)
+                            .stroke(Stroke::new(1.0_f32, pal.border))
+                            .corner_radius(6)
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                if let Some(sub) = v.as_object() {
+                                    render_json_object_table(ui, pal, ("json_obj", k), sub, &q);
+                                } else if let Some(arr) = v.as_array() {
+                                    render_json_array_section(ui, pal, k, arr, &q);
+                                }
+                            });
+                    });
+                    ui.add_space(6.0);
                 }
+            } else if let Some(arr) = root.as_array() {
+                egui::Frame::new()
+                    .fill(pal.bg_input)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .corner_radius(6)
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| render_json_array_section(ui, pal, "root", arr, &q));
             } else {
                 let pretty = serde_json::to_string_pretty(&root).unwrap_or_else(|_| content.to_string());
                 ui.add(
@@ -6003,6 +7106,915 @@ pub fn draw_json_summary_viewer(ui: &mut egui::Ui, pal: Palette, content: &str) 
                 );
             }
         });
+}
+
+#[derive(Clone)]
+struct GbkFeature {
+    kind: String,
+    strand: &'static str,
+    start: usize,
+    end: usize,
+    label: String,
+    details: String,
+}
+
+#[derive(Default)]
+struct GbkParsed {
+    locus: String,
+    length_bp: usize,
+    topology: String,
+    definition: String,
+    accession: String,
+    organism: String,
+    seq_len: usize,
+    gc_pct: Option<f32>,
+    features: Vec<GbkFeature>,
+}
+
+fn parse_gbk_coords(raw: &str) -> (usize, usize, &'static str) {
+    let strand = if raw.contains("complement(") { "-" } else { "+" };
+    let mut nums: Vec<usize> = Vec::new();
+    let mut cur = String::new();
+    for ch in raw.chars() {
+        if ch.is_ascii_digit() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            if let Ok(v) = cur.parse::<usize>() {
+                nums.push(v);
+            }
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() {
+        if let Ok(v) = cur.parse::<usize>() {
+            nums.push(v);
+        }
+    }
+    let start = nums.iter().copied().min().unwrap_or(1);
+    let end = nums.iter().copied().max().unwrap_or(start);
+    (start, end.max(start), strand)
+}
+
+fn gbk_feature_color(kind: &str) -> Color32 {
+    match kind.to_ascii_lowercase().as_str() {
+        "cds" | "gene" | "mat_peptide" => Color32::from_rgb(0x10, 0xB9, 0x81),
+        "promoter" | "regulatory" | "tata_signal" => Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        "rbs" | "ribosome_binding_site" | "5'utr" => Color32::from_rgb(0x3B, 0x82, 0xF6),
+        "terminator" | "3'utr" => Color32::from_rgb(0xEF, 0x44, 0x44),
+        "rep_origin" | "ori" => Color32::from_rgb(0x8B, 0x5C, 0xF6),
+        "primer_bind" | "misc_binding" => Color32::from_rgb(0x06, 0xB6, 0xD4),
+        _ => Color32::from_rgb(0x64, 0x74, 0x8B),
+    }
+}
+
+fn parse_genbank_text(content: &str) -> GbkParsed {
+    let mut out = GbkParsed::default();
+    let mut in_features = false;
+    let mut in_origin = false;
+    let mut active: Option<(String, String, Vec<(String, String)>)> = None;
+    let mut last_qual_key: Option<String> = None;
+    let mut atgc_total = 0usize;
+    let mut gc_count = 0usize;
+
+    let flush_feature = |act: &mut Option<(String, String, Vec<(String, String)>)>, dst: &mut Vec<GbkFeature>| {
+        if let Some((kind, loc, quals)) = act.take() {
+            let (start, end, strand) = parse_gbk_coords(&loc);
+            let mut label = String::new();
+            let mut details = Vec::new();
+            for pref in ["label", "gene", "product", "note", "locus_tag"] {
+                if let Some((_, val)) = quals.iter().find(|(k, _)| k == pref) {
+                    if label.is_empty() {
+                        label = val.clone();
+                    } else {
+                        details.push(format!("{pref}={val}"));
+                    }
+                }
+            }
+            for (k, v) in &quals {
+                if !matches!(k.as_str(), "label" | "gene" | "product" | "note" | "locus_tag" | "translation") {
+                    details.push(format!("{k}={v}"));
+                }
+            }
+            if label.is_empty() {
+                label = format!("{kind} ({start}..{end})");
+            }
+            dst.push(GbkFeature {
+                kind,
+                strand,
+                start,
+                end,
+                label,
+                details: details.join("; "),
+            });
+        }
+    };
+
+    for line in content.lines() {
+        if line.starts_with("//") {
+            flush_feature(&mut active, &mut out.features);
+            in_features = false;
+            in_origin = false;
+            continue;
+        }
+        if in_origin {
+            for ch in line.bytes() {
+                match ch.to_ascii_lowercase() {
+                    b'g' | b'c' => {
+                        gc_count += 1;
+                        atgc_total += 1;
+                    }
+                    b'a' | b't' | b'u' => {
+                        atgc_total += 1;
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if line.starts_with("LOCUS") {
+            let toks: Vec<&str> = line.split_whitespace().collect();
+            if toks.len() >= 2 {
+                out.locus = toks[1].to_string();
+            }
+            for (i, w) in toks.iter().enumerate() {
+                if *w == "bp" && i > 0 {
+                    out.length_bp = toks[i - 1].parse().unwrap_or(0);
+                }
+                if matches!(*w, "circular" | "linear") {
+                    out.topology = w.to_string();
+                }
+            }
+        } else if line.starts_with("DEFINITION") {
+            out.definition = line["DEFINITION".len()..].trim().to_string();
+        } else if line.starts_with("ACCESSION") {
+            out.accession = line["ACCESSION".len()..].trim().to_string();
+        } else if line.trim_start().starts_with("ORGANISM") {
+            out.organism = line.trim_start()["ORGANISM".len()..].trim().to_string();
+        } else if line.starts_with("FEATURES") {
+            in_features = true;
+            in_origin = false;
+        } else if line.starts_with("ORIGIN") {
+            flush_feature(&mut active, &mut out.features);
+            in_features = false;
+            in_origin = true;
+        } else if in_features {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let leading_spaces = line.len() - line.trim_start().len();
+            if leading_spaces <= 10 && !trimmed.starts_with('/') {
+                flush_feature(&mut active, &mut out.features);
+                last_qual_key = None;
+                let mut parts = trimmed.split_whitespace();
+                if let (Some(k), Some(loc)) = (parts.next(), parts.next()) {
+                    active = Some((k.to_string(), loc.to_string(), Vec::new()));
+                }
+            } else if let Some((_, ref mut loc, ref mut quals)) = active {
+                if trimmed.starts_with('/') {
+                    let body = &trimmed[1..];
+                    if let Some((qk, qv)) = body.split_once('=') {
+                        let key = qk.trim().to_string();
+                        let val = qv.trim().trim_matches('"').to_string();
+                        last_qual_key = Some(key.clone());
+                        quals.push((key, val));
+                    } else {
+                        let key = body.trim().to_string();
+                        last_qual_key = Some(key.clone());
+                        quals.push((key, "true".to_string()));
+                    }
+                } else if let Some(ref lk) = last_qual_key {
+                    if let Some((_, prev_v)) = quals.iter_mut().rev().find(|(k, _)| k == lk) {
+                        let frag = trimmed.trim_end_matches('"');
+                        if !frag.is_empty() {
+                            if !prev_v.is_empty() && lk != "translation" {
+                                prev_v.push(' ');
+                            }
+                            prev_v.push_str(frag);
+                        }
+                    }
+                } else {
+                    loc.push_str(trimmed);
+                }
+            }
+        }
+    }
+    flush_feature(&mut active, &mut out.features);
+    out.seq_len = atgc_total;
+    if out.length_bp == 0 {
+        out.length_bp = out.seq_len;
+    }
+    if atgc_total > 0 {
+        out.gc_pct = Some(100.0 * (gc_count as f32) / (atgc_total as f32));
+    }
+    out
+}
+
+pub fn draw_genbank_viewer(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    filename: &str,
+    content: &str,
+    state: &mut TableViewState,
+) {
+    let is_new_file = state.file_key != filename;
+    state.reset_for_file(filename);
+    let gbk = parse_genbank_text(content);
+    if is_new_file {
+        state.gbk_circular = gbk.topology.eq_ignore_ascii_case("circular");
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        let len_s = if gbk.length_bp > 0 {
+            format!("{} bp", gbk.length_bp)
+        } else {
+            "—".to_string()
+        };
+        draw_kpi_pill(ui, pal, "Length:", &len_s, true);
+        if let Some(gc) = gbk.gc_pct {
+            draw_kpi_pill(ui, pal, "GC:", &format!("{gc:.1}%"), false);
+        }
+        draw_kpi_pill(ui, pal, "Features:", &gbk.features.len().to_string(), false);
+        if !gbk.locus.is_empty() {
+            draw_kpi_pill(ui, pal, "Locus:", &gbk.locus, false);
+        }
+        toolbar_group(ui, pal, "gbk_view_mode", |ui| {
+            ui.label(RichText::new("View:").size(11.5).color(pal.ink_secondary));
+            ui.selectable_value(&mut state.gbk_circular, true, "Circular");
+            ui.selectable_value(&mut state.gbk_circular, false, "Linear");
+        });
+    });
+    if !gbk.definition.is_empty() || !gbk.organism.is_empty() {
+        ui.add_space(4.0);
+        let meta = if !gbk.definition.is_empty() {
+            gbk.definition.as_str()
+        } else {
+            gbk.organism.as_str()
+        };
+        ui.label(RichText::new(meta).size(11.5).color(pal.ink_secondary));
+    }
+    ui.add_space(8.0);
+
+    let plot_w = ui.available_width().max(260.0);
+    let total_len = gbk.length_bp.max(1) as f32;
+    let mut hover_txt: Option<String> = None;
+
+    if state.gbk_circular {
+        let circ_h = 250.0_f32;
+        let (rect, resp) = ui.allocate_exact_size(vec2(plot_w, circ_h), Sense::hover());
+        let p = ui.painter_at(rect);
+        p.rect(
+            rect,
+            CornerRadius::same(6),
+            pal.bg_input,
+            Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Inside,
+        );
+        let center = pos2(rect.left() + (rect.width() * 0.40).min(rect.width() - 120.0), rect.center().y);
+        let base_r = ((rect.height() * 0.36).min(rect.width() * 0.25)).max(48.0);
+        p.circle_stroke(center, base_r, Stroke::new(2.0_f32, pal.border_strong));
+
+        for t in 0..4 {
+            let ang = -std::f32::consts::FRAC_PI_2 + (t as f32) * std::f32::consts::FRAC_PI_2;
+            let (sin_a, cos_a) = ang.sin_cos();
+            let p0 = center + vec2(cos_a * (base_r - 4.0), sin_a * (base_r - 4.0));
+            let p1 = center + vec2(cos_a * (base_r + 4.0), sin_a * (base_r + 4.0));
+            p.line_segment([p0, p1], Stroke::new(1.0_f32, pal.ink_secondary));
+            let bp = (((t as f32) / 4.0) * total_len).round() as usize;
+            let tp = center + vec2(cos_a * (base_r + 14.0), sin_a * (base_r + 14.0));
+            p.text(tp, Align2::CENTER_CENTER, format!("{bp}"), FontId::monospace(9.0), pal.ink_secondary);
+        }
+
+        let title_c = if gbk.locus.is_empty() { filename } else { gbk.locus.as_str() };
+        p.text(center + vec2(0.0, -7.0), Align2::CENTER_CENTER, title_c, semibold_font(ui.ctx(), 11.5), pal.ink);
+        p.text(
+            center + vec2(0.0, 9.0),
+            Align2::CENTER_CENTER,
+            format!("{} bp", gbk.length_bp),
+            FontId::monospace(10.0),
+            pal.ink_secondary,
+        );
+
+        let ptr = resp.hover_pos();
+        let track_radii = [base_r + 16.0, base_r - 14.0, base_r + 28.0, base_r - 25.0];
+        for (idx, f) in gbk
+            .features
+            .iter()
+            .filter(|f| f.kind.to_ascii_lowercase() != "source")
+            .enumerate()
+        {
+            let rad = track_radii[idx % track_radii.len()];
+            let a0 = -std::f32::consts::FRAC_PI_2
+                + ((f.start.saturating_sub(1) as f32) / total_len).clamp(0.0, 1.0) * std::f32::consts::TAU;
+            let a1 = -std::f32::consts::FRAC_PI_2
+                + ((f.end as f32) / total_len).clamp(0.0, 1.0) * std::f32::consts::TAU;
+            let span = (a1 - a0).max(0.06);
+            let steps = ((span * rad) / 4.0).round().clamp(6.0, 40.0) as usize;
+            let mut pts = Vec::with_capacity(steps + 1);
+            for s in 0..=steps {
+                let ang = a0 + span * (s as f32 / steps as f32);
+                pts.push(center + vec2(ang.cos() * rad, ang.sin() * rad));
+            }
+            let col = gbk_feature_color(&f.kind);
+            p.add(egui::Shape::line(pts.clone(), Stroke::new(6.5_f32, col.gamma_multiply(0.9))));
+
+            if let Some(pos) = ptr {
+                if pts.iter().any(|pt| pt.distance(pos) <= 7.0) {
+                    hover_txt = Some(format!(
+                        "[{}] {} ({}) • {}..{} ({} bp)\n{}",
+                        f.kind,
+                        f.label,
+                        f.strand,
+                        f.start,
+                        f.end,
+                        f.end.saturating_sub(f.start) + 1,
+                        f.details
+                    ));
+                }
+            }
+        }
+
+        // Right-side feature legend
+        let leg_x = (center.x + base_r + 54.0).min(rect.right() - 150.0);
+        let legend_items = [
+            ("CDS / Gene", "cds"),
+            ("Promoter", "promoter"),
+            ("RBS / 5'UTR", "rbs"),
+            ("Terminator", "terminator"),
+            ("Ori", "rep_origin"),
+            ("Primer", "primer_bind"),
+        ];
+        for (li, (lbl, kind)) in legend_items.iter().enumerate() {
+            let cy = rect.top() + 26.0 + (li as f32) * 20.0;
+            if cy > rect.bottom() - 14.0 {
+                break;
+            }
+            p.rect_filled(
+                Rect::from_min_size(pos2(leg_x, cy - 4.0), vec2(12.0, 8.0)),
+                CornerRadius::same(2),
+                gbk_feature_color(kind),
+            );
+            p.text(pos2(leg_x + 18.0, cy), Align2::LEFT_CENTER, *lbl, FontId::proportional(10.5), pal.ink_secondary);
+        }
+        if let Some(tip) = hover_txt {
+            resp.on_hover_text(tip);
+        }
+    } else {
+        // Linear Feature Track Map
+        let track_h = 152.0_f32;
+        let (rect, resp) = ui.allocate_exact_size(vec2(plot_w, track_h), Sense::hover());
+        let p = ui.painter_at(rect);
+        p.rect(
+            rect,
+            CornerRadius::same(6),
+            pal.bg_input,
+            Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Inside,
+        );
+        let inner = rect.shrink2(vec2(18.0, 14.0));
+        let ruler_y = inner.bottom() - 18.0;
+        p.line_segment(
+            [pos2(inner.left(), ruler_y), pos2(inner.right(), ruler_y)],
+            Stroke::new(2.0_f32, pal.border_strong),
+        );
+        for t in 0..=4 {
+            let frac = (t as f32) / 4.0;
+            let x = inner.left() + frac * inner.width();
+            p.line_segment([pos2(x, ruler_y - 3.0), pos2(x, ruler_y + 4.0)], Stroke::new(1.0_f32, pal.ink_secondary));
+            let bp = ((frac * total_len).round() as usize).max(if t == 0 { 1 } else { 0 });
+            p.text(
+                pos2(x, ruler_y + 7.0),
+                if t == 0 { Align2::LEFT_TOP } else if t == 4 { Align2::RIGHT_TOP } else { Align2::CENTER_TOP },
+                format!("{bp} bp"),
+                FontId::monospace(9.5),
+                pal.ink_secondary,
+            );
+        }
+
+        let lanes = 4usize;
+        let lane_h = ((ruler_y - inner.top() - 8.0) / (lanes as f32)).clamp(14.0, 24.0);
+        let ptr = resp.hover_pos();
+        for (idx, f) in gbk.features.iter().filter(|f| f.kind.to_ascii_lowercase() != "source").enumerate() {
+            let lane = idx % lanes;
+            let x0 = inner.left() + (((f.start.saturating_sub(1)) as f32) / total_len).clamp(0.0, 1.0) * inner.width();
+            let x1 = inner.left() + ((f.end as f32) / total_len).clamp(0.0, 1.0) * inner.width();
+            let x_hi = x1.max(x0 + 5.0).min(inner.right());
+            let y0 = inner.top() + (lane as f32) * lane_h + 2.0;
+            let r = Rect::from_min_max(pos2(x0, y0), pos2(x_hi, y0 + lane_h - 5.0));
+            let col = gbk_feature_color(&f.kind);
+            p.rect(
+                r,
+                CornerRadius::same(3),
+                col.gamma_multiply(0.85),
+                Stroke::new(1.0_f32, col),
+                egui::StrokeKind::Inside,
+            );
+            if r.width() >= 42.0 {
+                let dir_lbl = format!("{} {}", if f.strand == "-" { "◀" } else { "▶" }, f.label);
+                p.text(
+                    r.left_center() + vec2(4.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    dir_lbl,
+                    FontId::proportional(10.0),
+                    Color32::WHITE,
+                );
+            }
+            if let Some(pos) = ptr {
+                if r.contains(pos) {
+                    hover_txt = Some(format!(
+                        "[{}] {} ({}) • {}..{} ({} bp)\n{}",
+                        f.kind,
+                        f.label,
+                        f.strand,
+                        f.start,
+                        f.end,
+                        f.end.saturating_sub(f.start) + 1,
+                        f.details
+                    ));
+                }
+            }
+        }
+        if let Some(tip) = hover_txt {
+            resp.on_hover_text(tip);
+        }
+    }
+
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Filter features:").size(11.5).color(pal.ink_secondary));
+        ui.add(
+            egui::TextEdit::singleline(&mut state.search_query)
+                .desired_width(220.0)
+                .hint_text("Type, label, or product..."),
+        );
+    });
+    ui.add_space(6.0);
+
+    let q = state.search_query.trim().to_ascii_lowercase();
+    egui::ScrollArea::both().max_height(260.0).show(ui, |ui| {
+        egui::Grid::new("gbk_features_grid")
+            .striped(true)
+            .spacing(vec2(12.0, 4.0))
+            .show(ui, |ui| {
+                for hdr in ["Type", "Label", "Strand", "Start", "End", "Len (bp)", "Details"] {
+                    ui.label(RichText::new(hdr).font(semibold_font(ui.ctx(), 11.5)).color(pal.ink));
+                }
+                ui.end_row();
+                for f in &gbk.features {
+                    if !q.is_empty()
+                        && !f.kind.to_ascii_lowercase().contains(&q)
+                        && !f.label.to_ascii_lowercase().contains(&q)
+                        && !f.details.to_ascii_lowercase().contains(&q)
+                    {
+                        continue;
+                    }
+                    ui.label(RichText::new(&f.kind).size(11.5).color(gbk_feature_color(&f.kind)));
+                    ui.label(RichText::new(&f.label).size(11.5).color(pal.ink));
+                    ui.label(RichText::new(f.strand).monospace().size(11.5).color(pal.ink_secondary));
+                    ui.label(RichText::new(f.start.to_string()).monospace().size(11.5).color(pal.ink_secondary));
+                    ui.label(RichText::new(f.end.to_string()).monospace().size(11.5).color(pal.ink_secondary));
+                    ui.label(RichText::new((f.end.saturating_sub(f.start) + 1).to_string()).monospace().size(11.5).color(pal.ink_secondary));
+                    ui.label(RichText::new(&f.details).size(11.0).color(pal.ink_secondary));
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+struct SamRead {
+    qname: String,
+    flag: u32,
+    rname: String,
+    pos: usize,
+    mapq: u8,
+    cigar: String,
+    seq_len: usize,
+    mapped: bool,
+    strand: &'static str,
+}
+
+fn parse_sam_text(content: &str) -> (Vec<(String, usize)>, Vec<SamRead>) {
+    let mut contigs: Vec<(String, usize)> = Vec::new();
+    let mut reads: Vec<SamRead> = Vec::new();
+    for line in content.lines() {
+        let s = line.trim_end();
+        if s.is_empty() {
+            continue;
+        }
+        if s.starts_with("@SQ") {
+            let mut sn = String::new();
+            let mut ln = 0usize;
+            for tok in s.split('\t').skip(1) {
+                if let Some(v) = tok.strip_prefix("SN:") {
+                    sn = v.to_string();
+                } else if let Some(v) = tok.strip_prefix("LN:") {
+                    ln = v.parse().unwrap_or(0);
+                }
+            }
+            if !sn.is_empty() {
+                contigs.push((sn, ln));
+            }
+            continue;
+        }
+        if s.starts_with('@') {
+            continue;
+        }
+        let cols: Vec<&str> = s.split('\t').collect();
+        if cols.len() < 10 {
+            continue;
+        }
+        let flag = cols[1].parse::<u32>().unwrap_or(0);
+        let rname = cols[2].to_string();
+        let pos = cols[3].parse::<usize>().unwrap_or(0);
+        let mapq = cols[4].parse::<u8>().unwrap_or(0);
+        let cigar = cols[5].to_string();
+        let seq_len = if cols[9] == "*" { 0 } else { cols[9].len() };
+        let mapped = (flag & 0x4) == 0 && rname != "*" && pos > 0;
+        let strand = if (flag & 0x10) != 0 { "-" } else { "+" };
+        reads.push(SamRead {
+            qname: cols[0].to_string(),
+            flag,
+            rname,
+            pos,
+            mapq,
+            cigar,
+            seq_len,
+            mapped,
+            strand,
+        });
+    }
+    (contigs, reads)
+}
+
+pub fn draw_sam_viewer(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    filename: &str,
+    content: &str,
+    state: &mut TableViewState,
+) {
+    state.reset_for_file(filename);
+    let (contigs, reads) = parse_sam_text(content);
+
+    let total = reads.len();
+    let mapped_cnt = reads.iter().filter(|r| r.mapped).count();
+    let mapped_pct = if total > 0 { 100.0 * (mapped_cnt as f32) / (total as f32) } else { 0.0 };
+    let mean_mapq = if mapped_cnt > 0 {
+        reads.iter().filter(|r| r.mapped).map(|r| r.mapq as f32).sum::<f32>() / (mapped_cnt as f32)
+    } else {
+        0.0
+    };
+    let mean_len = if total > 0 {
+        reads.iter().map(|r| r.seq_len as f32).sum::<f32>() / (total as f32)
+    } else {
+        0.0
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        draw_kpi_pill(ui, pal, "Reads:", &total.to_string(), true);
+        draw_kpi_pill(ui, pal, "Mapped:", &format!("{mapped_cnt} ({mapped_pct:.1}%)"), false);
+        draw_kpi_pill(ui, pal, "Mean MAPQ:", &format!("{mean_mapq:.1}"), false);
+        draw_kpi_pill(ui, pal, "Mean Len:", &format!("{mean_len:.0} bp"), false);
+        draw_kpi_pill(ui, pal, "Contigs:", &contigs.len().to_string(), false);
+    });
+    ui.add_space(8.0);
+
+    // Determine primary reference contig for coverage histogram
+    let (primary_ref, ref_len) = if let Some((sn, ln)) = contigs.first() {
+        let inferred = reads
+            .iter()
+            .filter(|r| r.mapped && &r.rname == sn)
+            .map(|r| r.pos + r.seq_len)
+            .max()
+            .unwrap_or(1);
+        (sn.clone(), (*ln).max(inferred).max(1))
+    } else if let Some(first_mapped) = reads.iter().find(|r| r.mapped) {
+        let max_end = reads
+            .iter()
+            .filter(|r| r.mapped && r.rname == first_mapped.rname)
+            .map(|r| r.pos + r.seq_len)
+            .max()
+            .unwrap_or(1);
+        (first_mapped.rname.clone(), max_end.max(1))
+    } else {
+        ("unmapped".to_string(), 1)
+    };
+
+    // Binned coverage depth (32 bins) & MAPQ distribution (5 bins)
+    let n_bins = 32usize;
+    let mut cov_bins = vec![0usize; n_bins];
+    for r in reads.iter().filter(|r| r.mapped && r.rname == primary_ref) {
+        let b0 = (((r.pos.saturating_sub(1)) * n_bins) / ref_len).min(n_bins - 1);
+        let b1 = ((((r.pos + r.seq_len.max(1)).saturating_sub(1)) * n_bins) / ref_len).min(n_bins - 1);
+        for b in b0..=b1 {
+            cov_bins[b] += 1;
+        }
+    }
+    let mut mapq_bins = [0usize; 5];
+    for r in reads.iter().filter(|r| r.mapped) {
+        match r.mapq {
+            0 => mapq_bins[0] += 1,
+            1..=19 => mapq_bins[1] += 1,
+            20..=39 => mapq_bins[2] += 1,
+            40..=59 => mapq_bins[3] += 1,
+            _ => mapq_bins[4] += 1,
+        }
+    }
+
+    let avail_w = ui.available_width().max(320.0);
+    let left_w = (avail_w * 0.62 - 6.0).max(180.0);
+    let right_w = (avail_w - left_w - 8.0).max(120.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (cov_rect, _) = ui.allocate_exact_size(vec2(left_w, 136.0), Sense::hover());
+        let pc = ui.painter_at(cov_rect);
+        pc.rect(cov_rect, CornerRadius::same(6), pal.bg_input, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+        pc.text(cov_rect.left_top() + vec2(10.0, 6.0), Align2::LEFT_TOP, format!("Coverage Depth ({primary_ref}, {ref_len} bp)"), FontId::proportional(11.0), pal.ink);
+        let inner_c = Rect::from_min_max(cov_rect.min + vec2(12.0, 26.0), cov_rect.max - vec2(12.0, 14.0));
+        let max_cov = (*cov_bins.iter().max().unwrap_or(&1)).max(1) as f32;
+        let bw = inner_c.width() / (n_bins as f32);
+        for (i, &cnt) in cov_bins.iter().enumerate() {
+            let bh = ((cnt as f32) / max_cov) * inner_c.height();
+            let br = Rect::from_min_max(
+                pos2(inner_c.left() + (i as f32) * bw + 0.5, inner_c.bottom() - bh),
+                pos2(inner_c.left() + ((i + 1) as f32) * bw - 0.5, inner_c.bottom()),
+            );
+            pc.rect_filled(br, CornerRadius::same(1), Color32::from_rgb(0x0D, 0x94, 0x88));
+        }
+
+        let (mq_rect, _) = ui.allocate_exact_size(vec2(right_w, 136.0), Sense::hover());
+        let pm = ui.painter_at(mq_rect);
+        pm.rect(mq_rect, CornerRadius::same(6), pal.bg_input, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+        pm.text(mq_rect.left_top() + vec2(10.0, 6.0), Align2::LEFT_TOP, "MAPQ Distribution", FontId::proportional(11.0), pal.ink);
+        let inner_m = Rect::from_min_max(mq_rect.min + vec2(10.0, 26.0), mq_rect.max - vec2(10.0, 22.0));
+        let max_mq = (*mapq_bins.iter().max().unwrap_or(&1)).max(1) as f32;
+        let mq_labels = ["0", "1-19", "20-39", "40-59", "60+"];
+        let mbw = inner_m.width() / 5.0;
+        for (i, (&cnt, lbl)) in mapq_bins.iter().zip(mq_labels).enumerate() {
+            let bh = ((cnt as f32) / max_mq) * inner_m.height();
+            let br = Rect::from_min_max(
+                pos2(inner_m.left() + (i as f32) * mbw + 3.0, inner_m.bottom() - bh),
+                pos2(inner_m.left() + ((i + 1) as f32) * mbw - 3.0, inner_m.bottom()),
+            );
+            let col = if i == 0 { pal.warn } else { Color32::from_rgb(0x3B, 0x82, 0xF6) };
+            pm.rect_filled(br, CornerRadius::same(2), col);
+            pm.text(pos2(br.center().x, inner_m.bottom() + 4.0), Align2::CENTER_TOP, lbl, FontId::monospace(9.0), pal.ink_secondary);
+        }
+    });
+
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Filter reads:").size(11.5).color(pal.ink_secondary));
+        ui.add(
+            egui::TextEdit::singleline(&mut state.search_query)
+                .desired_width(220.0)
+                .hint_text("Read name, contig, or CIGAR..."),
+        );
+    });
+    ui.add_space(6.0);
+
+    let q = state.search_query.trim().to_ascii_lowercase();
+    egui::ScrollArea::both().max_height(250.0).show(ui, |ui| {
+        egui::Grid::new("sam_reads_grid")
+            .striped(true)
+            .spacing(vec2(12.0, 4.0))
+            .show(ui, |ui| {
+                for hdr in ["Read ID", "Ref", "Pos", "MAPQ", "Strand", "CIGAR", "Len", "Status"] {
+                    ui.label(RichText::new(hdr).font(semibold_font(ui.ctx(), 11.5)).color(pal.ink));
+                }
+                ui.end_row();
+                for r in reads.iter().take(400) {
+                    if !q.is_empty()
+                        && !r.qname.to_ascii_lowercase().contains(&q)
+                        && !r.rname.to_ascii_lowercase().contains(&q)
+                        && !r.cigar.to_ascii_lowercase().contains(&q)
+                    {
+                        continue;
+                    }
+                    let st_txt = if r.mapped { "Mapped" } else { "Unmapped" };
+                    let st_col = if r.mapped { pal.accent_ink } else { pal.warn };
+                    ui.label(RichText::new(&r.qname).monospace().size(11.0).color(pal.ink));
+                    ui.label(RichText::new(&r.rname).size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(r.pos.to_string()).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(r.mapq.to_string()).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(r.strand).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(&r.cigar).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(r.seq_len.to_string()).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(format!("{st_txt} (0x{:x})", r.flag)).size(11.0).color(st_col));
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+struct FastqRecord {
+    id: String,
+    seq: String,
+    len: usize,
+    mean_q: f32,
+    gc_pct: f32,
+}
+
+fn parse_fastq_text(content: &str) -> (Vec<FastqRecord>, Vec<f32>, f32) {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut recs: Vec<FastqRecord> = Vec::new();
+    let mut pos_sum: Vec<f64> = Vec::new();
+    let mut pos_cnt: Vec<usize> = Vec::new();
+    let mut q30_bases = 0usize;
+    let mut total_bases = 0usize;
+
+    let mut i = 0usize;
+    while i + 3 < lines.len() && recs.len() < 5000 {
+        let h = lines[i].trim();
+        let seq = lines[i + 1].trim();
+        let plus = lines[i + 2].trim();
+        let qual = lines[i + 3].trim();
+        if !h.starts_with('@') || !plus.starts_with('+') {
+            i += 1;
+            continue;
+        }
+        let n = seq.len().min(qual.len());
+        if n > 0 {
+            if pos_sum.len() < n {
+                pos_sum.resize(n, 0.0);
+                pos_cnt.resize(n, 0);
+            }
+            let mut q_sum = 0.0_f64;
+            let mut gc = 0usize;
+            for (b_idx, (&sb, &qb)) in seq.as_bytes()[..n].iter().zip(&qual.as_bytes()[..n]).enumerate() {
+                let qv = qb.saturating_sub(33) as f64;
+                q_sum += qv;
+                pos_sum[b_idx] += qv;
+                pos_cnt[b_idx] += 1;
+                total_bases += 1;
+                if qv >= 30.0 {
+                    q30_bases += 1;
+                }
+                if matches!(sb.to_ascii_uppercase(), b'G' | b'C') {
+                    gc += 1;
+                }
+            }
+            recs.push(FastqRecord {
+                id: h[1..].split_whitespace().next().unwrap_or("read").to_string(),
+                seq: seq.to_string(),
+                len: n,
+                mean_q: (q_sum / n as f64) as f32,
+                gc_pct: 100.0 * (gc as f32) / (n as f32),
+            });
+        }
+        i += 4;
+    }
+
+    let per_base: Vec<f32> = pos_sum
+        .iter()
+        .zip(&pos_cnt)
+        .map(|(&s, &c)| if c > 0 { (s / c as f64) as f32 } else { 0.0 })
+        .collect();
+    let q30_pct = if total_bases > 0 {
+        100.0 * (q30_bases as f32) / (total_bases as f32)
+    } else {
+        0.0
+    };
+    (recs, per_base, q30_pct)
+}
+
+pub fn draw_fastq_viewer(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    filename: &str,
+    content: &str,
+    state: &mut TableViewState,
+) {
+    state.reset_for_file(filename);
+    let (recs, per_base_q, q30_pct) = parse_fastq_text(content);
+    let total_reads = recs.len();
+    let total_bases: usize = recs.iter().map(|r| r.len).sum();
+    let mean_len = if total_reads > 0 { total_bases as f32 / total_reads as f32 } else { 0.0 };
+    let mean_q = if total_reads > 0 {
+        recs.iter().map(|r| r.mean_q).sum::<f32>() / total_reads as f32
+    } else {
+        0.0
+    };
+    let mean_gc = if total_reads > 0 {
+        recs.iter().map(|r| r.gc_pct).sum::<f32>() / total_reads as f32
+    } else {
+        0.0
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        draw_kpi_pill(ui, pal, "Reads:", &total_reads.to_string(), true);
+        draw_kpi_pill(ui, pal, "Bases:", &total_bases.to_string(), false);
+        draw_kpi_pill(ui, pal, "Mean Len:", &format!("{mean_len:.1} bp"), false);
+        draw_kpi_pill(ui, pal, "Mean Q:", &format!("{mean_q:.1}"), mean_q >= 28.0);
+        draw_kpi_pill(ui, pal, "Q30:", &format!("{q30_pct:.1}%"), false);
+        draw_kpi_pill(ui, pal, "GC:", &format!("{mean_gc:.1}%"), false);
+    });
+    ui.add_space(8.0);
+
+    let avail_w = ui.available_width().max(320.0);
+    let left_w = (avail_w * 0.62 - 6.0).max(180.0);
+    let right_w = (avail_w - left_w - 8.0).max(120.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (q_rect, _) = ui.allocate_exact_size(vec2(left_w, 152.0), Sense::hover());
+        let pq = ui.painter_at(q_rect);
+        pq.rect(q_rect, CornerRadius::same(6), pal.bg_input, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+        pq.text(q_rect.left_top() + vec2(10.0, 6.0), Align2::LEFT_TOP, "Per-Base Mean Phred Quality", FontId::proportional(11.0), pal.ink);
+
+        let inner_q = Rect::from_min_max(q_rect.min + vec2(32.0, 26.0), q_rect.max - vec2(12.0, 20.0));
+        let max_q = 42.0_f32;
+        let q_to_y = |qv: f32| inner_q.bottom() - (qv / max_q).clamp(0.0, 1.0) * inner_q.height();
+        let band_g = Rect::from_min_max(pos2(inner_q.left(), q_to_y(42.0)), pos2(inner_q.right(), q_to_y(28.0)));
+        let band_a = Rect::from_min_max(pos2(inner_q.left(), q_to_y(28.0)), pos2(inner_q.right(), q_to_y(20.0)));
+        let band_r = Rect::from_min_max(pos2(inner_q.left(), q_to_y(20.0)), pos2(inner_q.right(), q_to_y(0.0)));
+        pq.rect_filled(band_g, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0x10, 0xB9, 0x81, 22));
+        pq.rect_filled(band_a, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0xF5, 0x9E, 0x0B, 22));
+        pq.rect_filled(band_r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 22));
+
+        for qtick in [10.0_f32, 20.0, 30.0, 40.0] {
+            let y = q_to_y(qtick);
+            pq.text(pos2(inner_q.left() - 4.0, y), Align2::RIGHT_CENTER, format!("{qtick:.0}"), FontId::monospace(9.0), pal.ink_secondary);
+        }
+        if per_base_q.len() >= 2 {
+            let n = per_base_q.len() as f32;
+            let pts: Vec<Pos2> = per_base_q
+                .iter()
+                .enumerate()
+                .map(|(i, &qv)| pos2(inner_q.left() + ((i as f32) / (n - 1.0)) * inner_q.width(), q_to_y(qv)))
+                .collect();
+            pq.add(egui::Shape::line(pts, Stroke::new(1.8_f32, Color32::from_rgb(0x25, 0x63, 0xEB))));
+        }
+
+        let (l_rect, _) = ui.allocate_exact_size(vec2(right_w, 152.0), Sense::hover());
+        let pl = ui.painter_at(l_rect);
+        pl.rect(l_rect, CornerRadius::same(6), pal.bg_input, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+        pl.text(l_rect.left_top() + vec2(10.0, 6.0), Align2::LEFT_TOP, "Read Length Distribution", FontId::proportional(11.0), pal.ink);
+        let inner_l = Rect::from_min_max(l_rect.min + vec2(12.0, 26.0), l_rect.max - vec2(12.0, 22.0));
+        let min_l = recs.iter().map(|r| r.len).min().unwrap_or(0);
+        let max_l = recs.iter().map(|r| r.len).max().unwrap_or(min_l + 1).max(min_l + 1);
+        let nbins = 12usize;
+        let mut bins = vec![0usize; nbins];
+        for r in &recs {
+            let frac = (r.len - min_l) as f32 / (max_l - min_l).max(1) as f32;
+            let b = ((frac * (nbins as f32 - 1.0)).round() as usize).min(nbins - 1);
+            bins[b] += 1;
+        }
+        let max_b = (*bins.iter().max().unwrap_or(&1)).max(1) as f32;
+        let bw = inner_l.width() / nbins as f32;
+        for (bi, &cnt) in bins.iter().enumerate() {
+            let bh = (cnt as f32 / max_b) * inner_l.height();
+            let br = Rect::from_min_max(
+                pos2(inner_l.left() + bi as f32 * bw + 1.0, inner_l.bottom() - bh),
+                pos2(inner_l.left() + (bi + 1) as f32 * bw - 1.0, inner_l.bottom()),
+            );
+            pl.rect_filled(br, CornerRadius::same(2), Color32::from_rgb(0x0D, 0x94, 0x88));
+        }
+        pl.text(pos2(inner_l.left(), inner_l.bottom() + 4.0), Align2::LEFT_TOP, format!("{min_l} bp"), FontId::monospace(9.0), pal.ink_secondary);
+        pl.text(pos2(inner_l.right(), inner_l.bottom() + 4.0), Align2::RIGHT_TOP, format!("{max_l} bp"), FontId::monospace(9.0), pal.ink_secondary);
+    });
+
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Filter reads:").size(11.5).color(pal.ink_secondary));
+        ui.add(
+            egui::TextEdit::singleline(&mut state.search_query)
+                .desired_width(220.0)
+                .hint_text("Read ID or motif..."),
+        );
+    });
+    ui.add_space(6.0);
+
+    let q = state.search_query.trim().to_ascii_lowercase();
+    egui::ScrollArea::both().max_height(240.0).show(ui, |ui| {
+        egui::Grid::new("fastq_reads_grid")
+            .striped(true)
+            .spacing(vec2(14.0, 4.0))
+            .show(ui, |ui| {
+                for hdr in ["Read ID", "Len (bp)", "Mean Q", "GC %", "Sequence"] {
+                    ui.label(RichText::new(hdr).font(semibold_font(ui.ctx(), 11.5)).color(pal.ink));
+                }
+                ui.end_row();
+                for r in recs.iter().take(300) {
+                    if !q.is_empty()
+                        && !r.id.to_ascii_lowercase().contains(&q)
+                        && !r.seq.to_ascii_lowercase().contains(&q)
+                    {
+                        continue;
+                    }
+                    let seq_preview = if r.seq.len() > 64 { format!("{}…", &r.seq[..64]) } else { r.seq.clone() };
+                    let q_col = if r.mean_q >= 28.0 { pal.accent_ink } else if r.mean_q >= 20.0 { pal.warn } else { pal.error };
+                    ui.label(RichText::new(&r.id).monospace().size(11.0).color(pal.ink));
+                    ui.label(RichText::new(r.len.to_string()).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(format!("{:.1}", r.mean_q)).monospace().size(11.0).color(q_col));
+                    ui.label(RichText::new(format!("{:.1}%", r.gc_pct)).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.label(RichText::new(seq_preview).monospace().size(11.0).color(pal.ink_secondary));
+                    ui.end_row();
+                }
+            });
+    });
 }
 
 #[cfg(test)]
@@ -6736,10 +8748,11 @@ mod tests {
             ),
         ];
 
-        let json_sample = r#"{"tool":"volcano-plot","total_features":30,"up_regulated":10,"top_hits":["CAT","HSPA1A"],"nested":{"fdr":0.05}}"#;
+        let json_sample = r#"{"tool":"volcano-plot","total_features":30,"up_regulated":10,"top_hits":["CAT","HSPA1A"],"nested":{"fdr":0.05},"rows":[{"gene":"CAT","log2fc":2.3}]}"#;
 
         let mut vol_state = TableViewState::default();
         vol_state.reset_for_file("de_results.tsv");
+        let mut json_state = TableViewState::default();
 
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(840.0, 760.0))),
@@ -6754,7 +8767,132 @@ mod tests {
                         st.reset_for_file(fname);
                         let _ = draw_table_viewer(ui, pal, fname, content, &mut st);
                     }
-                    draw_json_summary_viewer(ui, pal, json_sample);
+                    draw_json_summary_viewer(ui, pal, "summary.json", json_sample, &mut json_state);
+                });
+            });
+        });
+        let clipped = ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(!clipped.is_empty());
+        for c in &clipped {
+            assert!(c.clip_rect.max.x.is_finite() && c.clip_rect.max.y.is_finite());
+        }
+    }
+
+    #[test]
+    fn publication_plots_and_length_histogram_tessellate_finitely() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(crate::theme::ThemeMode::Dark);
+
+        let dca_pdb_tsv = "rank\tpos_i\tref_aa_i\tpos_j\tref_aa_j\tseq_separation\tdca_apc_score\tmi_bits\tpdb_distance_a\tcontact_status\n\
+                           1\t12\tH\t84\tD\t72\t0.512\t0.91\t5.8\tTP\n\
+                           2\t20\tS\t45\tG\t25\t0.328\t0.64\t19.4\tFP\n\
+                           3\t15\tL\t60\tV\t45\t0.080\t0.12\t7.2\tNative Only\n";
+        let seq_lens_tsv = "sequence_id\tlength\tgc_pct\n\
+                            seq1\t420\t52.1\n\
+                            seq2\t580\t49.0\n\
+                            seq3\t615\t51.2\n\
+                            seq4\t710\t48.4\n\
+                            seq5\t950\t55.0\n";
+        let len_bins_tsv = "bin_start\tbin_end\tcount\tpercent_frequency\n\
+                            300\t400\t12\t15.0\n\
+                            400\t500\t48\t60.0\n\
+                            500\t600\t20\t25.0\n";
+        assert!(is_length_distribution_tsv("sequence_lengths.tsv", seq_lens_tsv));
+        assert!(is_length_distribution_tsv("length_bins.tsv", len_bins_tsv));
+        assert!(!is_length_distribution_tsv("de_results.tsv", "gene\tlog2FoldChange\tpadj\nA\t1\t0.1\n"));
+
+        let cons_rows: Vec<ConservationRow> = (1..=25)
+            .map(|p| ConservationRow {
+                pos: p,
+                ref_aa: "A".to_string(),
+                consensus_aa: "A".to_string(),
+                gap_fraction: 0.0,
+                entropy_bits: (p as f32) * 0.08,
+                conservation: 1.0 - (p as f32) * 0.02,
+                classification: "Moderate".to_string(),
+            })
+            .collect();
+
+        let vol_4cat = "gene\tbaseMean\tlog2FoldChange\tpvalue\tpadj\tstatus\n\
+                        CAT\t556.4\t2.31\t1.6e-5\t2.4e-4\tUp\n\
+                        E2F1\t412.1\t-2.05\t3.2e-5\t4.1e-4\tDown\n\
+                        HMOX1\t300.0\t1.80\t0.40\t0.55\tNS\n\
+                        SOD2\t280.0\t0.25\t1.0e-4\t5.0e-3\tNS\n\
+                        GAPDH\t900.0\t0.12\t0.65\t0.81\tNS\n";
+
+        let mut dca_st = TableViewState::default();
+        dca_st.reset_for_file("dca_top_couplings.tsv");
+        let mut hist_st1 = TableViewState::default();
+        hist_st1.reset_for_file("sequence_lengths.tsv");
+        let mut hist_st2 = TableViewState::default();
+        hist_st2.reset_for_file("length_bins.tsv");
+        let mut vol_st = TableViewState::default();
+        vol_st.reset_for_file("de_results.tsv");
+        let mut cons_st = ConservationPlotState::default();
+
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(780.0, 900.0))),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let _ = draw_conservation_viewer(ui, pal, &cons_rows, &mut cons_st);
+                    let _ = draw_dca_contact_map(ui, pal, "dca_top_couplings.tsv", dca_pdb_tsv, &mut dca_st);
+                    let _ = draw_volcano_viewer(ui, pal, "de_results.tsv", vol_4cat, &mut vol_st);
+                    let _ = draw_length_histogram_viewer(ui, pal, "sequence_lengths.tsv", seq_lens_tsv, &mut hist_st1);
+                    let _ = draw_length_histogram_viewer(ui, pal, "length_bins.tsv", len_bins_tsv, &mut hist_st2);
+                });
+            });
+        });
+        let clipped = ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(!clipped.is_empty());
+        for c in &clipped {
+            assert!(c.clip_rect.max.x.is_finite() && c.clip_rect.max.y.is_finite());
+        }
+    }
+
+    #[test]
+    fn genbank_and_sam_viewers_parse_and_tessellate_finitely() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(crate::theme::ThemeMode::Dark);
+        let gbk = "\
+LOCUS       pTest01                  120 bp    DNA     circular SYN 14-DEC-2026\n\
+DEFINITION  Synthetic test construct.\n\
+FEATURES             Location/Qualifiers\n\
+     promoter        5..35\n\
+                     /label=\"J23100\"\n\
+     CDS             40..110\n\
+                     /gene=\"gfp\"\n\
+ORIGIN\n\
+        1 atgcgtacgt acgtacgtac gtacgtacgt acgtacgtac gtacgtacgt acgtacgtac\n\
+       61 gcgcgcgcgc gcatatatat atgcgcgcgc atgcgtacgt acgtacgtac gtacgtacgt\n\
+//\n";
+        let sam = "\
+@HD\tVN:1.6\tSO:coordinate\n\
+@SQ\tSN:ctg1\tLN:500\n\
+read1\t0\tctg1\t10\t60\t50M\t*\t0\t0\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\t*\n\
+read2\t16\tctg1\t120\t42\t50M\t*\t0\t0\tCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\t*\n\
+read3\t4\t*\t0\t0\t*\t*\t0\t0\tGGGGGGGGGG\t*\n";
+        let fastq = "\
+@read_a\nATGCGATAGCATGC\n+\nIIIIIIIIIIIIII\n\
+@read_b\nGCATGCTAGCTAGC\n+\nHHHFFFEEEDDCCC\n";
+
+        let mut gbk_st = TableViewState::default();
+        let mut sam_st = TableViewState::default();
+        let mut fq_st = TableViewState::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(780.0, 900.0))),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    draw_genbank_viewer(ui, pal, "construct.gbk", gbk, &mut gbk_st);
+                    gbk_st.gbk_circular = false;
+                    draw_genbank_viewer(ui, pal, "construct.gbk", gbk, &mut gbk_st);
+                    draw_sam_viewer(ui, pal, "aligned.sam", sam, &mut sam_st);
+                    draw_fastq_viewer(ui, pal, "reads.fastq", fastq, &mut fq_st);
                 });
             });
         });

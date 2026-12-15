@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LocalBiolab - Visual Bioinformatics Workbench</title>
+  <meta name="description" content="Local-first, beginner-friendly desktop GUI for building, running, inspecting, and sharing reproducible bioinformatics pipelines across 88 isolated tools.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://3Dmol.org/build/3Dmol-min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <a class="brand-link" href="#top" aria-label="LocalBiolab Home">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <line x1="5.3" y1="16.3" x2="12" y2="5.3" stroke="#10B981" stroke-width="1.8" stroke-linecap="round"/>
+          <line x1="12" y1="5.3" x2="18.7" y2="16.3" stroke="#10B981" stroke-width="1.8" stroke-linecap="round"/>
+          <line x1="5.3" y1="16.3" x2="18.7" y2="16.3" stroke="#10B981" stroke-opacity="0.55" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="12" cy="5.3" r="3.2" fill="#10B981"/>
+          <circle cx="5.3" cy="16.3" r="3.2" fill="#10B981"/>
+          <circle cx="18.7" cy="16.3" r="3.2" fill="#10B981"/>
+        </svg>
+        <span>LocalBiolab</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#inside-app">Inside the App</a>
+        <a href="#flagships">7 Flagships</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#architecture">88 Tools</a>
+        <a href="#install">Install</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn btn-ghost btn-sm" href="https://github.com/vekaspersen-commits/LocalBiolab" target="_blank" rel="noopener">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M9 19c-4.5 1.5-4.5-2.5-6-3m12 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 19 4.77 5.07 5.07 0 0 0 18.91 1S17.73.65 15 2.48a13.38 13.38 0 0 0-7 0C5.27.65 4.09 1 4.09 1A5.07 5.07 0 0 0 4 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 8 18.13V22"/>
+          </svg>
+          GitHub
+        </a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/vekaspersen-commits/LocalBiolab/releases" target="_blank" rel="noopener">
+          Download
+        </a>
+        <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-label="Toggle navigation menu">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero-section">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1>Reproducible bioinformatics pipelines without terminal setup.</h1>
+          <p class="hero-lead">
+            LocalBiolab is a native desktop workbench for students, iGEM teams, and wet-lab biologists. Connect 88 isolated tools on a typed visual canvas, inspect structures and figures inline, and export a standalone YAML preset plus runnable Python script.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/vekaspersen-commits/LocalBiolab/releases" target="_blank" rel="noopener">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                <path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              Download Windows Installer
+            </a>
+            <a class="btn btn-secondary" href="#flagships">
+              Inspect 7 Real Pipelines
+            </a>
+          </div>
+          <div class="hero-facts tabular-nums">
+            <span class="hero-fact"><strong>88</strong> isolated tools</span>
+            <span class="hero-fact"><strong>7</strong> flagship runs</span>
+            <span class="hero-fact"><strong>WSL2 + Linux</strong> native GPU UI</span>
+            <span class="hero-fact"><strong>GPL-3.0</strong> open source</span>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-label="Interactive pipeline preview">
+          <div class="mini-chrome">
+            <div class="mini-chrome-title">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span>flagship-1-enzyme-engineering.localbiolab.yaml</span>
+            </div>
+            <span class="mini-chrome-meta">Click a node to inspect</span>
+          </div>
+          <div class="mini-canvas" id="hero-mini-canvas">
+            <svg class="mini-wires" viewBox="0 0 580 332" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M 212 72 C 248 72, 250 112, 286 112" fill="none" stroke="#F59E0B" stroke-width="2.4"/>
+              <path d="M 482 112 C 510 112, 165 205, 86 205" fill="none" stroke="#F59E0B" stroke-width="2.2" stroke-dasharray="5 4" opacity="0.72"/>
+              <path d="M 264 205 C 296 205, 304 228, 338 228" fill="none" stroke="#3B82F6" stroke-width="2.4"/>
+            </svg>
+
+            <button type="button" class="mini-node is-selected" data-hero-node="fetch" style="left: 16px; top: 30px;">
+              <span class="mini-node-head"><span>Fetch Enzyme</span></span>
+              <span class="mini-node-id">rcsb-pdb-fetch · Online</span>
+              <span class="mini-ports">
+                <span class="port-row">PDB: 1LYZ</span>
+                <span class="port-row">structure.pdb <i class="pin-shape pin-str"></i></span>
+              </span>
+            </button>
+
+            <button type="button" class="mini-node" data-hero-node="relax" style="left: 286px; top: 68px;">
+              <span class="mini-node-head"><span>OpenMM Relax</span></span>
+              <span class="mini-node-id">openmm-relax · Pixi CUDA/CPU</span>
+              <span class="mini-ports">
+                <span class="port-row"><i class="pin-shape pin-str"></i> input</span>
+                <span class="port-row">relaxed.pdb <i class="pin-shape pin-str"></i></span>
+              </span>
+            </button>
+
+            <button type="button" class="mini-node" data-hero-node="ddg" style="left: 68px; top: 162px;">
+              <span class="mini-node-head">
+                <span>ThermoMPNN Scan</span>
+                <span class="pause-pill">PAUSE</span>
+              </span>
+              <span class="mini-node-id">thermompnn · 98 pos masked</span>
+              <span class="mini-ports">
+                <span class="port-row"><i class="pin-shape pin-str"></i> pdb + <i class="pin-shape pin-tbl"></i> tsv</span>
+                <span class="port-row">fasta <i class="pin-shape pin-seq"></i></span>
+              </span>
+            </button>
+
+            <button type="button" class="mini-node" data-hero-node="clone" style="left: 338px; top: 184px;">
+              <span class="mini-node-head"><span>Gibson Assembly</span></span>
+              <span class="mini-node-id">plasmid-assemble · T7 Vector</span>
+              <span class="mini-ports">
+                <span class="port-row"><i class="pin-shape pin-seq"></i> insert</span>
+                <span class="port-row">construct.gbk <i class="pin-shape pin-seq"></i></span>
+              </span>
+            </button>
+
+            <div class="port-legend" aria-hidden="true">
+              <span class="legend-item"><i class="pin-shape pin-seq"></i> Sequence</span>
+              <span class="legend-item"><i class="pin-shape pin-aln"></i> Alignment</span>
+              <span class="legend-item"><i class="pin-shape pin-str"></i> Structure</span>
+              <span class="legend-item"><i class="pin-shape pin-tbl"></i> Table</span>
+            </div>
+          </div>
+          <div class="mini-inspector-bar" id="hero-inspector-readout">
+            <span>Selected: <code id="hero-node-name">rcsb-pdb-fetch</code></span>
+            <span id="hero-node-detail">Fetches PDB 1LYZ from RCSB into a typed structure.pdb port.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inside the App (Interactive Desktop Workbench Tour) -->
+    <section class="section-dark" id="inside-app">
+      <div class="container">
+        <div class="section-header">
+          <h2>Inside the desktop workbench</h2>
+          <p>
+            Built with Rust <code>eframe</code> and <code>egui-snarl</code> over isolated Python tool environments. Try the three core surfaces below using real pipeline outputs from the repository.
+          </p>
+        </div>
+
+        <div class="app-tour-tabs" role="tablist" aria-label="LocalBiolab interface views">
+          <button class="tour-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-workbench" id="tab-workbench">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h3a2 2 0 0 1 2 2v6"/>
+            </svg>
+            Workbench &amp; Drag-and-Drop
+          </button>
+          <button class="tour-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-inspector" id="tab-inspector">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/><circle cx="9" cy="7" r="2" fill="#0C1116"/><circle cx="15" cy="12" r="2" fill="#0C1116"/><circle cx="11" cy="17" r="2" fill="#0C1116"/>
+            </svg>
+            Inspector &amp; Tool Flags
+          </button>
+          <button class="tour-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-results" id="tab-results">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M7 5h10M7 9h10M7 13h6M7 17h8" stroke-linecap="round"/>
+            </svg>
+            Results
+          </button>
+        </div>
+
+        <div class="app-window">
+          <div class="app-topbar">
+            <div class="app-topbar-left">
+              <span class="app-brand-inline">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <line x1="5.3" y1="16.3" x2="12" y2="5.3" stroke="#10B981" stroke-width="1.8" stroke-linecap="round"/>
+                  <line x1="12" y1="5.3" x2="18.7" y2="16.3" stroke="#10B981" stroke-width="1.8" stroke-linecap="round"/>
+                  <line x1="5.3" y1="16.3" x2="18.7" y2="16.3" stroke="#10B981" stroke-opacity="0.55" stroke-width="1.4" stroke-linecap="round"/>
+                  <circle cx="12" cy="5.3" r="3.2" fill="#10B981"/>
+                  <circle cx="5.3" cy="16.3" r="3.2" fill="#10B981"/>
+                  <circle cx="18.7" cy="16.3" r="3.2" fill="#10B981"/>
+                </svg>
+                LocalBiolab
+              </span>
+              <div class="egui-tab-switcher" role="group" aria-label="App topbar view switcher">
+                <button type="button" class="egui-tab-btn is-active" id="topbar-mode-workbench">Workbench</button>
+                <button type="button" class="egui-tab-btn" id="topbar-mode-results">Results</button>
+                <button type="button" class="egui-tab-btn" disabled>Settings</button>
+              </div>
+              <span class="app-badge">Preset: flagship-2-drug-discovery-gromacs-md</span>
+            </div>
+            <div class="app-topbar-right">
+              <span class="app-badge tabular-nums">16 CPU · CUDA Ready</span>
+              <div class="app-run-split">
+                <span>Run Pipeline</span>
+                <span class="split-caret" aria-hidden="true">▾</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 1: Draggable Tools + Port-to-Port Wiring Workbench -->
+          <div class="tour-panel is-active" id="panel-workbench" role="tabpanel" aria-labelledby="tab-workbench">
+            <div class="workbench-split">
+              <aside class="workbench-rail" aria-label="Draggable tools rail">
+                <div class="rail-title">Tools Rail</div>
+                <p class="rail-sub">Drag any tool onto the canvas or click + to add it.</p>
+                <div id="wb-rail-list"></div>
+              </aside>
+
+              <div class="workbench-stage">
+                <div class="workbench-canvas" id="wb-canvas">
+                  <div class="workbench-hint" id="wb-hint">
+                    Drag tools from the rail, drag any node box anywhere to move it, or drag from an output pin (right) to a matching input pin (left).
+                  </div>
+                  <div class="canvas-toolbar">
+                    <button type="button" class="canvas-tool-btn" id="wb-tidy-btn">Tidy layout</button>
+                    <button type="button" class="canvas-tool-btn" id="wb-reset-btn">Reset graph</button>
+                  </div>
+
+                  <svg class="wb-svg" id="wb-svg" aria-hidden="true"></svg>
+                  <svg class="wb-svg-drag" id="wb-svg-drag" aria-hidden="true"></svg>
+                  <button type="button" class="wb-wire-cut" id="wb-wire-cut" aria-label="Disconnect wire">×</button>
+                  <div class="wb-wire-tooltip" id="wb-wire-tooltip"></div>
+                  <div id="wb-nodes-layer"></div>
+
+                  <div class="port-legend" aria-hidden="true">
+                    <span class="legend-item"><i class="pin-shape pin-seq"></i> Sequence</span>
+                    <span class="legend-item"><i class="pin-shape pin-aln"></i> Alignment</span>
+                    <span class="legend-item"><i class="pin-shape pin-str"></i> Structure</span>
+                    <span class="legend-item"><i class="pin-shape pin-tbl"></i> Table</span>
+                  </div>
+                </div>
+                <div class="wb-status-bar" id="wb-status-bar">
+                  <span>Selected: <code id="wb-selected-readout">autodock-vina</code></span>
+                  <span id="wb-graph-stats" class="tabular-nums">3 nodes · 2 wires</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Authentic Right Inspector SidePanel + Compiled YAML -->
+          <div class="tour-panel" id="panel-inspector" role="tabpanel" aria-labelledby="tab-inspector">
+            <div class="inspector-split">
+              <div class="inspector-left-pane">
+                <div class="inspector-mini-graph">
+                  <div class="rail-title">Click any node on the canvas to open it in the Right Inspector SidePanel</div>
+                  <div class="inspector-node-row" role="listbox" aria-label="Select a node to inspect">
+                    <button type="button" class="tool-select-btn is-selected" data-inspector-tool="jackhmmer">
+                      <strong>jackhmmer</strong>
+                      <span>Homology · Online / Local</span>
+                    </button>
+                    <button type="button" class="tool-select-btn" data-inspector-tool="thermompnn">
+                      <strong>thermompnn</strong>
+                      <span>Stability · CUDA / CPU</span>
+                    </button>
+                    <button type="button" class="tool-select-btn" data-inspector-tool="autodock-vina">
+                      <strong>autodock-vina</strong>
+                      <span>Docking · Multi-core CPU</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-yaml">
+                  <div class="yaml-header">
+                    <span>Compiled .localbiolab.yaml node</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="copy-yaml-btn">Copy YAML</button>
+                  </div>
+                  <pre class="yaml-code" id="insp-yaml-preview"></pre>
+                </div>
+              </div>
+
+              <aside class="inspector-sidepanel" id="inspector-form" aria-label="Node Inspector SidePanel">
+                <div class="insp-panel-head">
+                  <h3 id="insp-title">jackhmmer Homology Search</h3>
+                  <span class="insp-close-glyph" aria-hidden="true">×</span>
+                </div>
+                <p class="inspector-summary" id="insp-desc">Iteratively searches protein databases to find distant evolutionary homologs of a query sequence.</p>
+                <details class="insp-docs-details">
+                  <summary>When to use &amp; documentation</summary>
+                  <p id="insp-when"></p>
+                  <p id="insp-citation"></p>
+                </details>
+
+                <div class="flag-group">
+                  <span class="insp-section-title">Execution mode</span>
+                  <div class="segmented" role="group" aria-label="Execution Mode">
+                    <button type="button" class="is-active" data-mode-btn="online">Online (0 GB DB)</button>
+                    <button type="button" data-mode-btn="local">Local (300 GB DB)</button>
+                  </div>
+                  <div class="mode-callout" id="insp-mode-note">
+                    Online EMBL-EBI HMMER API avoids downloading a ~300 GB local sequence database.
+                  </div>
+                </div>
+
+                <hr class="insp-divider">
+
+                <div class="flag-group">
+                  <span class="insp-section-title">Direct input file paths (optional)</span>
+                  <span class="flag-help" id="insp-input-port-label">Query Protein Sequence (FASTA)</span>
+                  <div class="insp-file-row">
+                    <input class="flag-control" type="text" readonly value="" placeholder="Wired from upstream node" aria-label="Direct input file path">
+                    <button type="button" class="runs-mini-btn">Browse...</button>
+                  </div>
+                </div>
+
+                <hr class="insp-divider">
+
+                <span class="insp-section-title">Parameters</span>
+
+                <div class="flag-group" id="insp-primary-flag-wrap">
+                  <label class="flag-label" for="insp-primary-select">
+                    <span id="insp-primary-label">Target Protein Database</span>
+                    <span id="insp-primary-val" class="tabular-nums">uniprot</span>
+                  </label>
+                  <select class="flag-control" id="insp-primary-select"></select>
+                  <p class="flag-help" id="insp-primary-help"></p>
+                </div>
+
+                <div class="flag-group">
+                  <label class="flag-label" for="insp-threads">
+                    <span>CPU Cores (threads)</span>
+                    <span id="insp-threads-val" class="tabular-nums">8 cores</span>
+                  </label>
+                  <input id="insp-threads" type="range" min="1" max="16" value="8">
+                  <p class="flag-help">Bounded by host CPU count and applied uniformly across local tools.</p>
+                </div>
+
+                <div class="flag-group">
+                  <label class="flag-label" for="insp-numeric">
+                    <span id="insp-numeric-label">Reporting Sequence E-value</span>
+                    <span id="insp-numeric-val" class="tabular-nums">0.001</span>
+                  </label>
+                  <input class="flag-control" id="insp-numeric" type="number" step="any" value="0.001">
+                  <p class="flag-help" id="insp-numeric-help"></p>
+                </div>
+              </aside>
+            </div>
+          </div>
+
+          <!-- Panel 3: Unified Results Tab (Runs & Outputs + FASTA & PDB Viewers) -->
+          <div class="tour-panel" id="panel-results" role="tabpanel" aria-labelledby="tab-results">
+            <div class="results-split">
+              <aside class="runs-sidebar" aria-label="Runs and outputs explorer">
+                <div class="runs-sidebar-head">
+                  <strong>Runs &amp; Outputs</strong>
+                  <div class="runs-mini-btns">
+                    <span class="runs-mini-btn">Refresh</span>
+                    <span class="runs-mini-btn">Folder</span>
+                  </div>
+                </div>
+                <div class="run-tree-folder">Outputs</div>
+                <div class="run-file-list" role="tablist" aria-label="Result files">
+                  <button type="button" class="run-file-item is-active" role="tab" aria-selected="true" data-results-item="fasta">
+                    FASTA sequences
+                  </button>
+                  <button type="button" class="run-file-item" role="tab" aria-selected="false" data-results-item="pdb">
+                    PDB file
+                  </button>
+                  <button type="button" class="run-file-item" role="tab" aria-selected="false" data-results-item="png">
+                    PNG figure
+                  </button>
+                  <button type="button" class="run-file-item" role="tab" aria-selected="false" data-results-item="gb">
+                    GenBank (.gb) file
+                  </button>
+                </div>
+              </aside>
+
+              <div class="results-main-pane">
+                <div class="results-subview is-active" id="results-view-fasta">
+                  <div class="results-shell">
+                    <div class="aln-toolbar-row">
+                      <div class="aln-toolbar-group" role="group" aria-label="Sequence layout mode">
+                        <span>View:</span>
+                        <button type="button" class="aln-seg-btn" data-fasta-view="matrix">Matrix</button>
+                        <button type="button" class="aln-seg-btn is-active" data-fasta-view="cards">FASTA Cards</button>
+                        <button type="button" class="aln-seg-btn" data-fasta-view="raw">Raw text</button>
+                      </div>
+                      <div class="aln-toolbar-group" role="group" aria-label="Amino acid color scheme">
+                        <span>Color:</span>
+                        <button type="button" class="aln-seg-btn is-active" data-fasta-color="clustal">ClustalX</button>
+                        <button type="button" class="aln-seg-btn" data-fasta-color="vsref">vs Ref</button>
+                        <button type="button" class="aln-seg-btn" data-fasta-color="hydro">Hydropathy</button>
+                      </div>
+                      <div class="aln-toolbar-group">
+                        <label for="fasta-zoom">Zoom:</label>
+                        <input id="fasta-zoom" type="range" min="80" max="125" value="100" style="width: 78px;">
+                        <span id="fasta-zoom-val" class="tabular-nums">100%</span>
+                      </div>
+                      <div class="aln-toolbar-group tabular-nums" id="fasta-stats-pill">
+                        9 seqs · 115 res
+                      </div>
+                    </div>
+
+                    <div class="aln-toolbar-row">
+                      <div class="aln-toolbar-group">
+                        <label for="fasta-find-input">Find:</label>
+                        <input id="fasta-find-input" class="aln-find-input" type="text" placeholder="Filter ID or motif (e.g. GGSFS)">
+                      </div>
+                      <span id="fasta-find-status" class="flag-help"></span>
+                    </div>
+
+                    <div class="fasta-list" id="fasta-viewer-list">
+                      Loading real AntiFold nanobody sequences...
+                    </div>
+                  </div>
+                </div>
+
+                <div class="results-subview" id="results-view-pdb">
+                  <div class="mol-shell">
+                    <div class="mol-toolbar">
+                      <div class="mol-ctrl-group">
+                        <label class="mol-ctrl-label" for="app-mol-file-select">Complex</label>
+                        <select class="mol-select" id="app-mol-file-select">
+                          <option value="vina" selected>1LYZ + NAG (Vina)</option>
+                          <option value="nanobody">PD-L1 + VHH (RFantibody)</option>
+                        </select>
+                      </div>
+                      <div class="mol-ctrl-group">
+                        <label class="mol-ctrl-label" for="app-mol-style-select">Style</label>
+                        <select class="mol-select" id="app-mol-style-select">
+                          <option value="cartoon" selected>Cartoon</option>
+                          <option value="surface">Surface (SES)</option>
+                          <option value="cartoon_surface">Cartoon + Surface</option>
+                          <option value="stick">Ball &amp; Stick</option>
+                          <option value="sphere">Spacefill (VDW)</option>
+                        </select>
+                      </div>
+                      <div class="mol-ctrl-group">
+                        <label class="mol-ctrl-label" for="app-mol-color-select">Color</label>
+                        <select class="mol-select" id="app-mol-color-select">
+                          <option value="chain" selected>By Chain</option>
+                          <option value="spectrum">Spectrum (N-C)</option>
+                          <option value="hydro">Hydrophobicity</option>
+                          <option value="bfactor">B-factor / pLDDT</option>
+                          <option value="elem">Element (CPK)</option>
+                        </select>
+                      </div>
+                      <span class="mol-sep" aria-hidden="true"></span>
+                      <button type="button" class="mol-btn is-active" id="app-mol-ligands">Ligands</button>
+                      <button type="button" class="mol-btn" id="app-mol-pocket">Pocket &lt;4.5Å</button>
+                      <button type="button" class="mol-btn" id="app-mol-spin">Spin</button>
+                      <button type="button" class="mol-btn" id="app-mol-reset">Reset</button>
+                    </div>
+
+                    <div class="mol-viewport-wrap">
+                      <div class="mol-viewport" id="app-mol-viewport"></div>
+                      <div class="mol-hud-bottom">
+                        <span class="mol-hud-badge" id="app-mol-hud-left">
+                          <strong>vina_best_complex.pdb</strong> · 1LYZ + NAG (-5.741 kcal/mol)
+                        </span>
+                        <span class="mol-hud-badge">Left-drag rotate · Scroll zoom · Right-drag pan</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="results-subview" id="results-view-png">
+                  <div class="results-shell">
+                    <div class="aln-toolbar-row">
+                      <div class="aln-toolbar-group" role="group" aria-label="Figure or Python script view">
+                        <span>View:</span>
+                        <button type="button" class="aln-seg-btn is-active" data-png-mode="figure">Figure</button>
+                        <button type="button" class="aln-seg-btn" data-png-mode="script">Python Script (.py)</button>
+                      </div>
+                      <div class="aln-toolbar-group">
+                        <label for="results-png-select">Output:</label>
+                        <select class="mol-select" id="results-png-select">
+                          <option value="ddg" selected>thermompnn_ddg_heatmap.png</option>
+                          <option value="md">stability_dashboard.png</option>
+                          <option value="volcano">volcano_plot.png</option>
+                        </select>
+                      </div>
+                      <button type="button" class="runs-mini-btn" id="results-copy-py-btn" style="cursor:pointer;">Copy .py</button>
+                    </div>
+                    <div class="results-png-stage" id="results-png-stage">
+                      <img id="results-png-img" src="assets/figures/f1/thermompnn_ddg_heatmap.png" alt="ThermoMPNN Site-Saturation ddG Heatmap">
+                    </div>
+                    <pre class="results-code-pre" id="results-png-script" hidden></pre>
+                  </div>
+                </div>
+
+                <div class="results-subview" id="results-view-gb">
+                  <div class="results-shell">
+                    <div class="aln-toolbar-row">
+                      <div class="aln-toolbar-group" role="group" aria-label="GenBank display mode">
+                        <span>View:</span>
+                        <button type="button" class="aln-seg-btn is-active" data-gb-mode="map">Circular Map</button>
+                        <button type="button" class="aln-seg-btn" data-gb-mode="features">Feature Table</button>
+                        <button type="button" class="aln-seg-btn" data-gb-mode="raw">Raw GenBank (.gb)</button>
+                      </div>
+                      <div class="aln-toolbar-group tabular-nums">
+                        pLocalBiolab_1LYZ_Stabilized · 2,782 bp · circular
+                      </div>
+                    </div>
+                    <div class="results-png-stage" id="results-gb-map">
+                      <img src="assets/figures/f1/plasmid_map.png" alt="Annotated pLocalBiolab_1LYZ_Stabilized Circular Plasmid Map">
+                    </div>
+                    <div class="gb-table-wrap" id="results-gb-features" hidden>
+                      <table class="gb-table tabular-nums">
+                        <thead>
+                          <tr>
+                            <th>Category</th>
+                            <th>Feature Name</th>
+                            <th>Location (bp)</th>
+                            <th>Strand</th>
+                            <th>Source</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr><td>CDS</td><td>Lysozyme_Stabilized</td><td>1..364</td><td>+</td><td>genbank</td></tr>
+                          <tr><td>misc_feature</td><td>pLocalBiolab_T7</td><td>365..2782</td><td>+</td><td>genbank</td></tr>
+                          <tr><td>tag</td><td>His6_tag</td><td>370..387</td><td>+</td><td>motif_scan</td></tr>
+                          <tr><td>terminator</td><td>T7_terminator</td><td>454..501</td><td>+</td><td>motif_scan</td></tr>
+                          <tr><td>RBS</td><td>RBS_ShineDalgarno</td><td>1936..1941</td><td>-</td><td>motif_scan</td></tr>
+                          <tr><td>promoter</td><td>T7_promoter</td><td>2714..2733</td><td>+</td><td>motif_scan</td></tr>
+                          <tr><td>RBS</td><td>RBS_ShineDalgarno</td><td>2764..2769</td><td>+</td><td>motif_scan</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <pre class="results-code-pre" id="results-gb-raw" hidden>Loading annotated_plasmid.gbk...</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 Flagship Pipelines & Actual Results (Light Specimen Surface) -->
+    <section class="section-light" id="flagships">
+      <div class="container">
+        <div class="section-header">
+          <h2>Seven flagship pipelines, actual outputs</h2>
+          <p>
+            Every chart, table, sequence, and 3D complex below comes directly from executing LocalBiolab's 7 curated <code>.localbiolab.yaml</code> presets. Click any figure plate to inspect at full resolution.
+          </p>
+        </div>
+
+        <div class="flagship-selector" role="tablist" aria-label="7 Flagship Pipelines">
+          <button type="button" class="flagship-pill" role="tab" aria-selected="true" data-flagship="f1">
+            <span class="flagship-pill-num">01</span>
+            <span class="flagship-pill-name">Enzyme Engineering</span>
+            <span class="flagship-pill-steps">19 steps · 1LYZ</span>
+          </button>
+          <button type="button" class="flagship-pill" role="tab" aria-selected="false" data-flagship="f2">
+            <span class="flagship-pill-num">02</span>
+            <span class="flagship-pill-name">Drug Discovery &amp; MD</span>
+            <span class="flagship-pill-steps">13 steps · NAG</span>
+          </button>
+          <button type="button" class="flagship-pill" role="tab" aria-selected="false" data-flagship="f3">
+            <span class="flagship-pill-num">03</span>
+            <span class="flagship-pill-name">De Novo Enzyme</span>
+            <span class="flagship-pill-steps">8 steps · 7V11</span>
+          </button>
+          <button type="button" class="flagship-pill" role="tab" aria-selected="false" data-flagship="f4">
+            <span class="flagship-pill-num">04</span>
+            <span class="flagship-pill-name">De Novo Nanobody</span>
+            <span class="flagship-pill-steps">9 steps · PD-L1</span>
+          </button>
+          <button type="button" class="flagship-pill" role="tab" aria-selected="false" data-flagship="f5">
+            <span class="flagship-pill-num">05</span>
+            <span class="flagship-pill-name">RNA-Seq &amp; Pathways</span>
+            <span class="flagship-pill-steps">9 steps · Cohort</span>
+          </button>
+          <button type="button" class="flagship-pill" role="tab" aria-selected="false" data-flagship="f6">
+            <span class="flagship-pill-num">06</span>
+            <span class="flagship-pill-name">Microbial Genomics</span>
+            <span class="flagship-pill-steps">10 steps · Operons</span>
+          </button>
+          <button type="button" class="flagship-pill" role="tab" aria-selected="false" data-flagship="f7">
+            <span class="flagship-pill-num">07</span>
+            <span class="flagship-pill-name">SynBio mRNA &amp; Cloning</span>
+            <span class="flagship-pill-steps">12 steps · HBB</span>
+          </button>
+        </div>
+
+        <article class="specimen-plate" id="flagship-detail" aria-live="polite"></article>
+      </div>
+    </section>
+
+    <!-- Published Benchmark Reproductions (Light Specimen Surface) -->
+    <section class="section-light" id="benchmarks">
+      <div class="container">
+        <div class="section-header">
+          <h2>Published benchmark reproductions</h2>
+          <p>
+            Beyond the 7 flagship presets, LocalBiolab includes two standalone benchmark pipelines executed end-to-end against public datasets to verify scientific agreement.
+          </p>
+        </div>
+
+        <div class="benchmarks-grid">
+          <div class="benchmark-plate">
+            <div>
+              <h3>Benchmark 1: Trypsin–BPTI Complex Affinity (2PTC)</h3>
+              <p class="benchmark-ref">
+                Kastritis et al., <em>Protein Science</em> (2011) &amp; Vangone &amp; Bonvin, <em>eLife</em> (2015). Executed via <code>benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml</code>.
+              </p>
+            </div>
+            <div class="data-table-wrap">
+              <table class="data-table tabular-nums">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    <th>Published Value</th>
+                    <th>LocalBiolab Measured</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>PRODIGY ΔG</td>
+                    <td>-12.27 kcal/mol</td>
+                    <td>-12.3 kcal/mol</td>
+                  </tr>
+                  <tr>
+                    <td>Predicted Kd (25 °C)</td>
+                    <td>~1.0 × 10⁻⁹ M</td>
+                    <td>1.0 × 10⁻⁹ M</td>
+                  </tr>
+                  <tr>
+                    <td>Cleaned Complex</td>
+                    <td>281 residues</td>
+                    <td>281 res / 4,112 atoms</td>
+                  </tr>
+                  <tr>
+                    <td>FreeSASA Total</td>
+                    <td>Repaired 2PTC shell</td>
+                    <td>11,690.07 Å²</td>
+                  </tr>
+                  <tr>
+                    <td>Ramachandran QC</td>
+                    <td>High-res crystal</td>
+                    <td>94.81% favored, 0 clashes</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="benchmark-plate">
+            <div>
+              <h3>Benchmark 2: Airway Dexamethasone RNA-Seq (GSE52778)</h3>
+              <p class="benchmark-ref">
+                Himes et al., <em>PLoS ONE</em> (2014): 600 expressed human genes across 4 primary donor cell lines. Executed via <code>benchmark-airway-deseq2-volcano.localbiolab.yaml</code>.
+              </p>
+            </div>
+            <div class="data-table-wrap">
+              <table class="data-table tabular-nums">
+                <thead>
+                  <tr>
+                    <th>Validation Check</th>
+                    <th>Result in LocalBiolab</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Direction Agreement (|log2FC| ≥ 1)</td>
+                    <td>288 / 294 genes (98.0%)</td>
+                  </tr>
+                  <tr>
+                    <td>Fold-Change Correlation (N = 555)</td>
+                    <td>Pearson r = 0.7216</td>
+                  </tr>
+                  <tr>
+                    <td>PCA Sample Separation (PC1)</td>
+                    <td>52.63% variance (4 ctrl vs 4 Dex)</td>
+                  </tr>
+                  <tr>
+                    <td>Landmark Genes Recovered</td>
+                    <td>10 / 10 (CRISPLD2, DUSP1, FKBP5, PER1…)</td>
+                  </tr>
+                  <tr>
+                    <td>Negative Controls (GAPDH, ACTB)</td>
+                    <td>Correctly non-significant</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & 88-Tool Catalog (Dark Obsidian Bio-Bench) -->
+    <section class="section-dark" id="architecture">
+      <div class="container">
+        <div class="section-header">
+          <h2>Built for isolation, modularity, and wet-lab clarity</h2>
+          <p>
+            Every tool is a self-contained YAML manifest under <code>tools/&lt;category&gt;/&lt;id&gt;/tool.yaml</code>. Adding or removing a tool requires zero edits to core application code.
+          </p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-cell">
+            <div class="arch-cell-head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="1.5" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 4v16"/>
+              </svg>
+              <h3>Per-Tool Pixi &amp; Micromamba Isolation</h3>
+            </div>
+            <p>Each local tool runs inside its own isolated environment under <code>~/.local/share/localbiolab/envs/&lt;tool-id&gt;/</code> so incompatible Python, CUDA, or BioConda dependencies never collide.</p>
+          </div>
+          <div class="arch-cell">
+            <div class="arch-cell-head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#14B8A6" stroke-width="1.5" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+              </svg>
+              <h3>Install-Time Local vs. Online Choice</h3>
+            </div>
+            <p>Tools with massive reference databases like <code>jackhmmer</code> or <code>foldseek-search</code> let users run via public APIs immediately (avoiding 300 GB downloads) or switch to local execution anytime.</p>
+          </div>
+          <div class="arch-cell">
+            <div class="arch-cell-head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#F59E0B" stroke-width="1.5" aria-hidden="true">
+                <polygon points="12,3 21,19 3,19" stroke-linejoin="round"/>
+              </svg>
+              <h3>Typed Ports &amp; Hardware Adaptation</h3>
+            </div>
+            <p>Semantic port types prevent wiring incompatible biology together. Multi-threaded tools adapt to detected CPU cores and NVIDIA CUDA or OpenCL GPUs with automatic CPU fallback.</p>
+          </div>
+          <div class="arch-cell">
+            <div class="arch-cell-head">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" stroke-width="1.5" aria-hidden="true">
+                <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" stroke-linecap="round"/>
+              </svg>
+              <h3>1:1 YAML Presets &amp; Reproducible Scripts</h3>
+            </div>
+            <p>Every visual graph serializes to a shareable <code>.localbiolab.yaml</code> file and compiles to a standalone Python script. Every figure exports a 300-DPI PNG, editable SVG, and <code>reproduce_*.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="catalog-box">
+          <div class="catalog-header">
+            <h3>Explore all 88 modular tools across 10 categories</h3>
+            <span class="app-badge tabular-nums" id="catalog-count">Showing 88 tools</span>
+          </div>
+          <div class="category-pills" id="category-pills" role="tablist" aria-label="Tool categories"></div>
+          <div class="tool-chip-grid" id="tool-chip-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Get Started / Install -->
+    <section class="section-dark" id="install">
+      <div class="container">
+        <div class="section-header">
+          <h2>Run LocalBiolab on Windows or Linux</h2>
+          <p>
+            Install the standalone Windows setup executable, which provisions WSL2 and isolated Pixi environments automatically, or launch directly from source on Linux.
+          </p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-panel">
+            <div>
+              <h3>Windows Desktop Installer</h3>
+              <p>
+                Download <code>LocalBiolab-Setup-0.1.0.exe</code> from GitHub Releases. On first launch, <code>LocalBiolab.exe</code> checks WSL2, sets up the isolated Linux Pixi core, and lets you batch-install single tools or entire categories.
+              </p>
+            </div>
+            <div class="hero-actions" style="margin-bottom: 0;">
+              <a class="btn btn-primary" href="https://github.com/vekaspersen-commits/LocalBiolab/releases" target="_blank" rel="noopener">
+                Download from GitHub Releases
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/HOW_TO_USE.md" target="_blank" rel="noopener">
+                Read User Guide
+              </a>
+            </div>
+          </div>
+
+          <div class="install-panel">
+            <div>
+              <h3>Linux &amp; CLI Execution</h3>
+              <p>Start the local Python backend and launch the Rust <code>eframe</code> workbench, or run any preset directly headless.</p>
+            </div>
+            <div class="code-block-wrap">
+              <div class="code-block-bar">
+                <span>bash</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="copy-cli-btn">Copy</button>
+              </div>
+              <pre class="code-pre" id="cli-snippet"># Start the Python core and Rust desktop GUI
+python3 -m localbiolab.cli serve
+cargo run --release --manifest-path desktop/Cargo.toml
+
+# Or run a flagship preset headless from CLI
+python3 -m localbiolab.cli run --run-dir runs/my_run presets/flagship-1-enzyme-engineering.localbiolab.yaml</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>LocalBiolab</strong> · GNU GPL-3.0 License · Built for students, iGEM teams, and wet-lab researchers.
+      </div>
+      <nav class="footer-links" aria-label="Project links">
+        <a href="https://github.com/vekaspersen-commits/LocalBiolab" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/HOW_TO_USE.md" target="_blank" rel="noopener">How to Use</a>
+        <a href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/BENCHMARKS.md" target="_blank" rel="noopener">Benchmarks</a>
+        <a href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/ADDING_TOOLS.md" target="_blank" rel="noopener">Adding Tools</a>
+        <a href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+        <a href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/CITATION.cff" target="_blank" rel="noopener">Cite</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- Full-Resolution Figure Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+    <div class="lightbox-dialog">
+      <div class="lightbox-bar">
+        <strong id="lightbox-title">Figure Preview</strong>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="lightbox-prev">Previous</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="lightbox-next">Next</button>
+          <button type="button" class="btn btn-primary btn-sm" id="lightbox-close">Close</button>
+        </div>
+      </div>
+      <div class="lightbox-stage">
+        <img id="lightbox-img" src="assets/figures/f1/thermompnn_ddg_heatmap.png" alt="ThermoMPNN Site-Saturation ddG Heatmap">
+      </div>
+      <div class="lightbox-foot">
+        <span id="lightbox-caption"></span>
+        <span class="figure-provenance">300-DPI PNG · Editable SVG · Standalone reproduce_*.py</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

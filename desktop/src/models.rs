@@ -699,6 +699,21 @@ pub fn infer_semantic_port_type_from_bytes(filename: &str, head: &[u8]) -> Optio
     if ext == "sam" {
         return Some("reads.sam");
     }
+    if lower_name.ends_with(".tar.gz") || ext == "tgz" {
+        if lower_name.contains("traj") || lower_name.contains("md_") {
+            return Some("md.trajectory_bundle");
+        }
+        if lower_name.contains("system") || lower_name.contains("solv") {
+            return Some("md.system_bundle");
+        }
+        if lower_name.contains("lig") {
+            return Some("md.ligand_bundle");
+        }
+        return Some("md.trajectory_bundle");
+    }
+    if matches!(ext.as_str(), "html" | "htm") {
+        return Some("report.html");
+    }
 
     let text = String::from_utf8_lossy(head);
     let stripped = text.trim_start();
@@ -995,6 +1010,22 @@ mod tests {
         assert_eq!(
             infer_semantic_port_type_from_bytes("calls.vcf", b"##fileformat=VCFv4.2\n"),
             Some("variants.vcf")
+        );
+        assert_eq!(
+            infer_semantic_port_type_from_bytes("trajectory_bundle.tar.gz", b"\x1f\x8b\x08\x00"),
+            Some("md.trajectory_bundle")
+        );
+        assert_eq!(
+            infer_semantic_port_type_from_bytes("system_bundle.tar.gz", b"\x1f\x8b\x08\x00"),
+            Some("md.system_bundle")
+        );
+        assert_eq!(
+            infer_semantic_port_type_from_bytes("ligand_bundle.tar.gz", b"\x1f\x8b\x08\x00"),
+            Some("md.ligand_bundle")
+        );
+        assert_eq!(
+            infer_semantic_port_type_from_bytes("fastp_report.html", b"<html><body></body></html>"),
+            Some("report.html")
         );
     }
 }

@@ -4,16 +4,18 @@
 
 Built with a native GPU desktop interface (**Rust `eframe`/`egui` + `egui-snarl`**) over an isolated local **Python** orchestration engine using **Pixi / Micromamba** per-tool environments (native **Linux** and **Windows via WSL2**).
 
+> **Interactive Showcase & Results:** Explore the live workbench tour, 3D structures, and all 7 Flagship pipeline outputs on the **[LocalBiolab GitHub Pages Landing Page](https://vekaspersen-commits.github.io/LocalBiolab/)** (served from [`docs/`](docs/index.html)).
+
 ---
 
 ## Key Capabilities
 
-- **80 Modular Tools Across 10 Categories:** Structure prediction & QC, GPU molecular docking & GROMACS MD, de novo pocket & antibody design (`RFdiffusionAA`, `LigandMPNN`, `ProteinMPNN`, `ThermoMPNN`, `RFantibody`, `AntiFold`, `Boltz`, `OpenFold3`), RNA-Seq quantification & differential expression, variant calling, evolution/phylogeny, DNA cloning & synthetic biology, and wet-lab kinetics/qPCR statistics.
+- **88 Modular Tools Across 10 Categories:** Structure prediction & QC (`OpenFold3`, `Boltz-2`, `PROPKA3`), GPU molecular docking & GROMACS MD, de novo pocket, enzyme active-site & antibody design (`RFdiffusion3`, `RFdiffusionAA`, `Antibody HLT Prep`, `LigandMPNN`, `ProteinMPNN`, `ThermoMPNN`, `RFantibody`, `AntiFold`, `enzyme-active-site-qc`), enzyme kinetics (`CataPro`, Michaelis-Menten fitting), RNA-Seq quantification & differential expression, variant calling & `Prodigal` ORF prediction, evolution/phylogeny, DNA cloning, mutagenesis primers & mRNA/siRNA/RNAalifold engineering, and wet-lab qPCR statistics.
 - **Strictly Isolated Environments:** Every local tool runs in its own `Pixi` or `Micromamba` environment (`~/.local/share/localbiolab/envs/<tool-id>/`), avoiding Python/Conda dependency conflicts.
-- **Hardware-Adaptive GPU & CPU Support:** Automatically detects host CPU cores and GPUs (`NVIDIA` CUDA vs. `AMD`/Intel OpenCL + multi-threaded OpenMP CPU fallback) and clamps user-configurable thread counts cleanly.
-- **Typed Visual Pipeline Canvas:** Color-coded semantic port validation blocks mismatched wiring before execution; includes **Undo/Redo** (`Ctrl+Z` / `Ctrl+Y`), **Duplicate Node** (`Ctrl+D`), **Auto-Layout (`Tidy layout`)**, `.localbiolab.yaml` preset export, and standalone runnable Python script compilation.
-- **Interactive Pause, Breakpoints & Live Downstream Editing:** Set per-node **Pause (`PAUSE`)** breakpoints or click **Pause** mid-run to finish the active step cleanly, click **Inspect Results** on intermediate outputs, modify unexecuted downstream parameters/cores, and **Resume** without restarting finished steps.
-- **Rich Built-In Scientific Viewers:** Interactive `3Dmol.js` structure & multi-frame GROMACS/docking trajectory player, MSA sequence/conservation matrix & consensus logo, interactive **Volcano Plot** (`|log2FC|` & FDR sliders + gene hover), sortable domain tables, zoomable plots, and structured JSON summary cards.
+- **Hardware-Adaptive GPU & CPU Support:** Automatically detects host CPU cores and GPUs (`NVIDIA` CUDA vs. `AMD`/Intel OpenCL + multi-threaded OpenMP CPU fallback). Configure global **CPU Cores** and **RAM** limits cleanly from the **Run Pipeline** dropdown menu.
+- **Typed Visual Pipeline Canvas:** Larger hollow (unconnected) / filled (connected) chromatic sockets (`2.1x` hit-box), live drag compatibility glow & dimming, BFS cycle guard, single-input replacement, clean Blender-style Cubic Bézier wires with foreground magnetic-snap dragging, hovered wire `×` cut badge + port-to-port tooltip, **Undo/Redo** (`Ctrl+Z` / `Ctrl+Y`), **Duplicate Node** (`Ctrl+D`), **Auto-Layout (`Tidy layout`)**, `.localbiolab.yaml` preset export, and standalone runnable Python script compilation.
+- **Interactive Pause, Breakpoints & Live Downstream Editing:** Set per-node **Pause (`PAUSE`)** breakpoints or click **Pause** mid-run to finish the active step cleanly, click **Inspect Results** on intermediate outputs, modify unexecuted downstream parameters, and **Resume** without restarting finished steps.
+- **Rich Built-In Scientific Viewers:** Interactive `3Dmol.js` structure & multi-frame GROMACS/docking trajectory player, MSA sequence/conservation matrix & identity view, **GenBank (`.gbk`) circular/linear plasmid map**, **SAM (`.sam`) coverage/MAPQ viewer**, **FASTQ (`.fastq`) per-base quality QC**, embedded **HTML report viewer** (`fastp_report.html`), adaptive **`local-file-import`** (auto-detecting FASTA/FASTQ/PDB/TSV/TAR.GZ/HTML + Windows drive & `\\wsl.localhost\` UNC paths), interactive **Volcano Plot** (`|log2FC|` & FDR sliders + gene hover), interactive **DCA Contact Map** & **Shannon Entropy** conservation plot, `% Frequency` sequence length histograms, full-width sortable domain tables, structured JSON summary cards, and **300-DPI PNG + editable SVG + standalone reproducible `reproduce_*.py` scripts** for every generated plot (`Figure` / `Python Script (.py)` tabs).
 
 ---
 
@@ -28,21 +30,21 @@ LocalBiolab reproduces published results directly on public datasets (see [`BENC
 
 ---
 
-## Curated Preset Workflows (9 Pipelines Covering 80 / 80 Tools)
+## Curated Flagship Presets (7 Focused End-to-End Pipelines)
 
-Instead of dozens of tiny 3-node fragments, LocalBiolab ships with **9 curated presets**:
+LocalBiolab ships with **7 curated Flagship presets** in [`presets/`](presets/)—each a single connected, non-redundant workflow (plus **2 standalone literature benchmark pipelines** in [`benchmarks/`](benchmarks/)):
 
-| Category | Preset | Steps | Highlights |
+| Preset | File | Steps | End-to-End Capability |
 |---|---|---|---|
-| **Benchmark** | [`benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml`](presets/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml) | 9 | `2PTC` Trypsin-BPTI affinity (PRODIGY), FreeSASA, DSSP, Ramachandran & sequence QC |
-| **Benchmark** | [`benchmark-airway-deseq2-volcano.localbiolab.yaml`](presets/benchmark-airway-deseq2-volcano.localbiolab.yaml) | 5 | Real NCBI GEO `GSE52778` Airway counts -> DE stats -> interactive Volcano + PCA Heatmap + GO Enrichment |
-| **Quick Start** | [`quickstart-structure-repair-qc.localbiolab.yaml`](presets/quickstart-structure-repair-qc.localbiolab.yaml) | 11 | Fast onboarding: AlphaFold DB + RCSB fetch -> PDBFixer + OpenMM relax -> US-align, RMSD, Foldseek PDB100 & QC |
-| **Flagship 1** | [`enzyme-engineering-end-to-end.localbiolab.yaml`](presets/enzyme-engineering-end-to-end.localbiolab.yaml) | 23 | Lysozyme (`1LYZ`): repair/relax -> P2Rank + AutoDock-GPU + PLIP -> `jackhmmer` + MAFFT + Entropy + mfDCA -> ThermoMPNN -> Codon Opt + Gibson Cloning + Virtual Gel |
-| **Flagship 2** | [`fullstack-drug-discovery-docking-gromacs-md.localbiolab.yaml`](presets/fullstack-drug-discovery-docking-gromacs-md.localbiolab.yaml) | 15 | P2Rank + fpocket -> SMILES + ADMET -> AutoDock-GPU & Vina comparison -> PLIP + Cyscore -> ACPYPE GAFF2 + 4-stage GROMACS MD + Stability Dashboard |
-| **Flagship 3** | [`fullstack-denovo-protein-antibody-design.localbiolab.yaml`](presets/fullstack-denovo-protein-antibody-design.localbiolab.yaml) | 12 | RFdiffusionAA + LigandMPNN + Boltz & ProteinMPNN + OpenFold3 + RFantibody nanobody + AntiFold + AbNumber IMGT + PRODIGY affinity |
-| **Flagship 4** | [`fullstack-rnaseq-de-volcano-enrichment.localbiolab.yaml`](presets/fullstack-rnaseq-de-volcano-enrichment.localbiolab.yaml) | 9 | Raw FASTQ QC (`fastp`) + Salmon selective quantification (`rnaseq-quant`) + Differential Expression + Volcano, PCA Heatmap & Pathway Enrichment |
-| **Flagship 5** | [`fullstack-genomics-variants-evolution-hmm.localbiolab.yaml`](presets/fullstack-genomics-variants-evolution-hmm.localbiolab.yaml) | 23 | NGS (`fastp` -> Minimap2 -> Samtools -> BCFtools -> Variant Effects) + Family QC (`CD-HIT` -> `MUSCLE` -> `HMMER` -> `IQ-TREE 2`) + DNA BLAST & Dotplot |
-| **Flagship 6** | [`fullstack-igem-synbio-cloning-wetlab.localbiolab.yaml`](presets/fullstack-igem-synbio-cloning-wetlab.localbiolab.yaml) | 19 | Entrez -> Codon Opt -> OSTIR RBS + ViennaRNA + CRISPR + Gibson Assembly + Plasmid Map + Sanger Clone Verification + Enzyme Kinetics & qPCR $2^{-\Delta\Delta C_t}$ |
+| **Flagship 1** | [`flagship-1-enzyme-engineering.localbiolab.yaml`](presets/flagship-1-enzyme-engineering.localbiolab.yaml) | 19 | **Enzyme Engineering (`1LYZ`):** PDBFixer -> OpenMM relax -> PROPKA3 + (`jackhmmer` -> `CD-HIT` -> `MAFFT` -> `trimAl` -> Shannon Entropy + mfDCA) -> ThermoMPNN -> Codon Opt -> Q5 SDM Primers -> PCR -> Gibson Cloning -> Plasmid Map & QC Gel |
+| **Flagship 2** | [`flagship-2-drug-discovery-gromacs-md.localbiolab.yaml`](presets/flagship-2-drug-discovery-gromacs-md.localbiolab.yaml) | 13 | **Drug Discovery & MD (`1LYZ` + `NAG`):** PDBFixer + Ramachandran QC -> P2Rank pockets + SMILES/ADMET -> AutoDock Prep -> AutoDock Vina -> PLIP contacts + ACPYPE GAFF2 -> 4-stage GROMACS MD -> Stability & Contact Dashboard |
+| **Flagship 3** | [`flagship-3-denovo-enzyme-design.localbiolab.yaml`](presets/flagship-3-denovo-enzyme-design.localbiolab.yaml) | 8 | **De Novo Enzyme Design (`7V11` / `OQO`):** RFdiffusion3 (RFD3) pocket -> LigandMPNN -> Boltz-2 complex co-fold -> Kabsch scRMSD + Active-Site Theozyme QC + CataPro ($k_{\text{cat}}, K_m$) |
+| **Flagship 4** | [`flagship-4-denovo-nanobody-design.localbiolab.yaml`](presets/flagship-4-denovo-nanobody-design.localbiolab.yaml) | 9 | **De Novo Nanobody Design (PD-L1 `5O45`):** Antigen PDBFixer + `3EAK` Antibody HLT Prep -> RFantibody -> AntiFold CDR design -> AbNumber IMGT CDRs + PRODIGY $K_d$ + FreeSASA |
+| **Flagship 5** | [`flagship-5-rnaseq-transcriptomics.localbiolab.yaml`](presets/flagship-5-rnaseq-transcriptomics.localbiolab.yaml) | 9 | **Transcriptomics:** `fastp` QC -> Salmon quantification merged into cohort counts -> Differential Expression -> Volcano/MA Plot + PCA Heatmap + GO Biological Process Enrichment |
+| **Flagship 6** | [`flagship-6-microbial-genomics-variants.localbiolab.yaml`](presets/flagship-6-microbial-genomics-variants.localbiolab.yaml) | 10 | **Microbial Genomics:** `fastp` QC -> Minimap2 -> Samtools BAM -> BCFtools variants + Promoter/RBS/Terminator scan -> Coding variant effects + Prodigal ORFs -> Protein properties |
+| **Flagship 7** | [`flagship-7-synbio-mrna-cloning.localbiolab.yaml`](presets/flagship-7-synbio-mrna-cloning.localbiolab.yaml) | 12 | **Synthetic Biology (`NM_000518.5`):** NCBI Entrez -> ORF translation -> mRNA stability & siRNA design + *E. coli* codon opt, OSTIR RBS & ViennaRNA 5'-UTR fold -> Gibson plasmid assembly -> Map & Sanger QC |
+
+Two standalone published reproductions live in [`benchmarks/`](benchmarks/): [`benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml`](benchmarks/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml) (7 steps) and [`benchmark-airway-deseq2-volcano.localbiolab.yaml`](benchmarks/benchmark-airway-deseq2-volcano.localbiolab.yaml) (5 steps).
 
 ---
 
@@ -62,7 +64,7 @@ cargo run --release --manifest-path desktop/Cargo.toml
 
 ### CLI Usage
 ```bash
-# List all 80 modular tools and install status
+# List all 88 modular tools and install status
 python3 -m localbiolab.cli tools
 
 # Install a category or individual tools into isolated Pixi envs
@@ -70,8 +72,8 @@ python3 -m localbiolab.cli install --category structure
 python3 -m localbiolab.cli install pdbfixer-prep openmm-relax prodigy-affinity
 
 # Validate or execute a preset directly from CLI
-python3 -m localbiolab.cli validate presets/benchmark-trypsin-bpti-interface-2ptc.localbiolab.yaml
-python3 -m localbiolab.cli run --run-dir runs/my_run presets/benchmark-airway-deseq2-volcano.localbiolab.yaml
+python3 -m localbiolab.cli validate presets/flagship-1-enzyme-engineering.localbiolab.yaml
+python3 -m localbiolab.cli run --run-dir runs/my_run benchmarks/benchmark-airway-deseq2-volcano.localbiolab.yaml
 ```
 
 ---
@@ -82,5 +84,5 @@ python3 -m localbiolab.cli run --run-dir runs/my_run presets/benchmark-airway-de
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Full benchmark comparison against published datasets.
 - [`ADDING_TOOLS.md`](ADDING_TOOLS.md) — Plugin guide for adding your own tools (every tool is a self-contained folder under `tools/<category>/<tool-id>/tool.yaml` requiring **zero edits** to core app code).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines and PR checklist.
-- [`LICENSE`](LICENSE), [`LICENSE.md`](LICENSE.md) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — **GNU GPL-3.0** license for LocalBiolab (commercial dual-licensing available on request), plus full upstream license attribution across all 80 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
+- [`LICENSE`](LICENSE), [`LICENSE.md`](LICENSE.md) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — **GNU GPL-3.0** license for LocalBiolab (commercial dual-licensing available on request), plus full upstream license attribution across all 88 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
 - [`CITATION.cff`](CITATION.cff) — Machine-readable citation metadata (click **Cite this repository** on GitHub).

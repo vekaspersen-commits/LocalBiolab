@@ -31,29 +31,28 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 
 ### Important Academic & Copyleft Tool Notices
 - **Non-Commercial / Academic-Only Tool:** `cyscore` (`Non-Commercial Academic (Cao Lab)`) is restricted to non-commercial academic use under upstream terms. Commercial users should omit `cyscore` or obtain an upstream commercial license.
-- **Copyleft Tools (`GPL-2.0` / `GPL-3.0` / `LGPL-2.1`):** 15 wrapped tools (`autodock-gpu`, `autodock-prep`, `cd-hit`, `foldseek-search`, `gromacs-ligand-prep`, `gromacs-md`, `gromacs-stability`, `gromacs-system-prep`, `iqtree-phylo`, `mmseqs2-search`, `muscle-align`, `plip-interactions`, `rnaseq-quant`, `smiles-ligand`, `trimal-trim`) carry GPL or LGPL upstream licenses when installed into their isolated Pixi environments. Because LocalBiolab invokes them purely as standalone subprocesses over files and CLI flags, LocalBiolab's own launcher/GUI remains licensed under GNU GPL-3.0 (separate process aggregation) while each installed tool remains governed strictly by its own upstream GPL/LGPL license.
-- **Model Weights & Public APIs:** Generative/structure tools (`rfdiffusion-aa`, `rfantibody`, `ligandmpnn`, `proteinmpnn`, `thermompnn`, `antifold`, `boltz-cofold`, `openfold3`) download their own model weights at setup/run time subject to upstream weight terms (e.g., Rosetta/Baker Lab/Boltz/OpenFold terms), and online adapters respect EBI/NCBI/RCSB/AlphaFold DB rate limits and terms.
+- **Copyleft Tools (`GPL-2.0` / `GPL-3.0` / `LGPL-2.1`):** 17 wrapped tools (`autodock-gpu`, `autodock-prep`, `cd-hit`, `foldseek-search`, `gromacs-ligand-prep`, `gromacs-md`, `gromacs-stability`, `gromacs-system-prep`, `iqtree-phylo`, `mmseqs2-search`, `muscle-align`, `plip-interactions`, `prodigal-orf-predict`, `propka-pka`, `rnaseq-quant`, `smiles-ligand`, `trimal-trim`) carry GPL or LGPL upstream licenses when installed into their isolated Pixi environments. Because LocalBiolab invokes them purely as standalone subprocesses over files and CLI flags, LocalBiolab's own launcher/GUI remains licensed under GNU GPL-3.0 (separate process aggregation) while each installed tool remains governed strictly by its own upstream GPL/LGPL license.
+- **Model Weights & Public APIs:** Generative/structure/kinetics tools (`rfdiffusion3`, `rfdiffusion-aa`, `rfantibody`, `ligandmpnn`, `proteinmpnn`, `thermompnn`, `antifold`, `boltz-cofold`, `openfold3`, `catapro-kinetics`) download their own model weights at setup/run time subject to upstream weight terms (e.g., Rosetta/Baker Lab/Foundry/Boltz/OpenFold/CataPro terms), and online adapters respect EBI/NCBI/RCSB/AlphaFold DB rate limits and terms.
 
 ---
 
-## 3. Complete Catalog of All 80 Modular Tool Plugins
+## 3. Complete Catalog of All 88 Modular Tool Plugins
 
 | Category | Tool ID | Name | Upstream License | Upstream Reference / Citation | Docs / Source |
 |---|---|---|---|---|---|
 | `alignment` | `mafft-align` | MAFFT Multiple Sequence Align | `BSD-3-Clause` | Katoh & Standley, Molecular Biology and Evolution 2013 | [link](https://mafft.cbrc.jp/alignment/software/manual/manual.html) |
-| `alignment` | `msa-consensus-logo` | MSA Consensus & Conservation Logo | `MIT` | Schneider & Stephens, NAR 1990 (Sequence Logos); Crooks et al., Genome Res. 2004 | [link](https://en.wikipedia.org/wiki/Sequence_logo) |
 | `alignment` | `muscle-align` | MUSCLE v5 Multiple Sequence Align | `GPL-3.0-only` | Edgar, Nature Communications 2022 (MUSCLE v5) | [link](https://drive5.com/muscle5/manual/) |
+| `alignment` | `rna-alifold` | RNAalifold Consensus RNA Structure | `MIT` | Bernhart et al., BMC Bioinformatics 2008 (RNAalifold) | [link](https://www.tbi.univie.ac.at/RNA/) |
 | `alignment` | `trimal-trim` | trimAl Sequence Trimmer | `GPL-3.0-or-later` | Capella-Gutierrez et al., Bioinformatics 2009 | [link](https://vicfero.github.io/trimal/) |
 | `analysis` | `dca-coevolution` | Direct Coupling Analysis (mfDCA) | `MIT` | Morcos et al., PNAS 2011 (mfDCA); Dunn et al., Bioinformatics 2008 (APC) | [link](https://en.wikipedia.org/wiki/Direct_coupling_analysis) |
+| `analysis` | `catapro-kinetics` | CataPro Enzyme Kinetics Predictor | `MIT` | Wang et al., Nature Communications 2025 (CataPro: ProtT5 + MolT5) | [link](https://github.com/zchwang/CataPro) |
 | `analysis` | `diff-expr-stats` | Differential Expression & Fold-Change Stats | `MIT` | Muzellec et al., Bioinformatics 2023 (PyDESeq2); Benjamini & Hochberg 1995 | [link](https://pydeseq2.readthedocs.io/) |
 | `analysis` | `enzyme-kinetics-assay` | Enzyme Kinetics & Dose-Response Fitter | `MIT` | Virtanen et al., Nat. Methods 2020 (SciPy curve_fit); Michaelis & Menten 1913 | [link](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.curve_fit.html) |
 | `analysis` | `iqtree-phylo` | IQ-TREE 2 Phylogenetic Tree | `GPL-2.0-or-later` | Minh et al., Mol. Biol. Evol. 2020 (IQ-TREE 2) | [link](http://www.iqtree.org/doc/) |
 | `analysis` | `pathway-enrichment` | Pathway & GO Enrichment (GSEApy) | `MIT` | Fang et al., Bioinformatics 2023 (GSEApy); Xie et al., Curr. Protoc. 2021 (Enrichr) | [link](https://gseapy.readthedocs.io/) |
 | `analysis` | `pca-heatmap` | PCA & Clustered Expression Heatmap | `MIT` | Pedregosa et al., JMLR 2011 (scikit-learn); Virtanen et al., Nat. Methods 2020 (SciPy) | [link](https://scikit-learn.org/stable/modules/decomposition.html#pca) |
-| `analysis` | `protein-props` | Protein Physicochemical Properties | `MIT` | Kyte & Doolittle, J. Mol. Biol. 1982; Gasteiger et al., Proteomics Handbook 2005 (ProtParam) | [link](https://web.expasy.org/protparam/protparam-doc.html) |
-| `analysis` | `protein-solubility` | Protein Solubility & Aggregation Predictor | `MIT` | Sormanni et al., J. Mol. Biol. 2015 (CamSol intrinsic solubility principles); Kyte & Doolittle 1982 | [link](https://biopython.org/docs/latest/api/Bio.SeqUtils.ProtParam.html) |
-| `analysis` | `protein-topology` | Signal Peptide & Transmembrane Topology | `MIT` | Kyte & Doolittle, J. Mol. Biol. 1982; von Heijne, Nucleic Acids Res. 1986 | [link](https://biopython.org/docs/latest/api/Bio.SeqUtils.ProtParam.html) |
-| `analysis` | `shannon-entropy` | Shannon Entropy & Conservation | `MIT` | Shannon, Bell Syst. Tech. J. 1948; Valdar, Proteins 2002 | [link](https://en.wikipedia.org/wiki/Sequence_conservation) |
+| `analysis` | `protein-props` | Protein Sequence Profiler (Props, Solubility & Topology) | `MIT` | Kyte & Doolittle, J. Mol. Biol. 1982; Gasteiger et al., ProtParam 2005; von Heijne 1986 | [link](https://web.expasy.org/protparam/protparam-doc.html) |
+| `analysis` | `shannon-entropy` | Shannon Conservation & Sequence Logo | `MIT` | Shannon, Bell Syst. Tech. J. 1948; Schneider & Stephens, NAR 1990 (Sequence Logos); Valdar 2002 | [link](https://en.wikipedia.org/wiki/Sequence_conservation) |
 | `analysis` | `volcano-plot` | Volcano & MA Plot Studio | `MIT` | Cui & Churchill, Genome Biology 2003 (Volcano Plot) | [link](https://matplotlib.org/) |
 | `analysis` | `wetlab-group-stats` | Wet-Lab Group Stats & qPCR Plotter | `MIT` | Virtanen et al., Nat. Methods 2020 (SciPy); Livak & Schmittgen, Methods 2001 (2^-ddCt) | [link](https://seaborn.pydata.org/generated/seaborn.boxplot.html) |
 | `data-input` | `alphafold-db-fetch` | AlphaFold DB Fetcher | `CC-BY-4.0` | Varadi et al., Nucleic Acids Research 2024 (AlphaFold Protein Structure Database) | [link](https://alphafold.ebi.ac.uk/api-docs) |
@@ -67,11 +66,15 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 | `dna-cloning` | `dna-revcomp` | DNA Reverse Complement & GC Profile | `MIT` | IUPAC-IUBMB Nucleic Acid Notation Standard | [link](https://en.wikipedia.org/wiki/Complementarity_(molecular_biology)) |
 | `dna-cloning` | `dna-translate` | DNA to Protein ORF Translator | `MIT` | NCBI Genetic Code Tables (Transl_table 1, 2, 11) | [link](https://www.ncbi.nlm.nih.gov/Taxonomy/Utils/wprintgc.cgi) |
 | `dna-cloning` | `insilico-pcr` | In-Silico PCR Amplicon Simulator | `MIT` | LocalBiolab Wet-Lab Simulation Utility | [link](https://en.wikipedia.org/wiki/In_silico_PCR) |
+| `dna-cloning` | `mrna-stability-design` | mRNA Codon & Secondary Structure Optimizer | `MIT` | Lorenz et al., Algorithms Mol. Biol. 2011 (ViennaRNA); Kudla et al., Science 2009 (5' mRNA folding) | [link](https://www.tbi.univie.ac.at/RNA/) |
+| `dna-cloning` | `mutagenesis-primer-design` | Site-Directed Mutagenesis Primer Designer | `MIT` | SantaLucia, PNAS 1998 (Nearest-Neighbor DNA Thermodynamics); NEB Q5 SDM Protocol | [link](https://nebasechanger.neb.com/) |
 | `dna-cloning` | `ostir-rbs` | OSTIR Ribosome Binding Site Calculator | `MIT` | Roots et al., ACS Synth. Biol. 2021 (OSTIR) | [link](https://github.com/barricklab/ostir) |
 | `dna-cloning` | `plasmid-assemble` | Plasmid Assembly (Gibson & Golden Gate) | `MIT` | Gibson et al., Nature Methods 2009; Engler et al., PLoS One 2008 | [link](https://en.wikipedia.org/wiki/Gibson_assembly) |
 | `dna-cloning` | `plasmid-map` | Circular Plasmid Map & Feature Annotator | `MIT` | LocalBiolab Plasmid Visualization Utility | [link](https://matplotlib.org/) |
 | `dna-cloning` | `primer-design` | PCR Primer Designer (Thermodynamic Tm) | `MIT` | SantaLucia, PNAS 1998 (Unified Nearest-Neighbor DNA Thermodynamics) | [link](https://en.wikipedia.org/wiki/Primer_(molecular_biology)) |
+| `dna-cloning` | `promoter-terminator-scan` | Promoter, RBS & Terminator Scanner | `MIT` | Harley & Reynolds, NAR 1987 (E. coli sigma-70 Promoters); Lorenz et al., 2011 (ViennaRNA) | [link](https://www.tbi.univie.ac.at/RNA/) |
 | `dna-cloning` | `restriction-digest` | Restriction Enzyme Digest & Virtual Gel | `MIT` | REBASE Restriction Enzyme Recognition Library (NEB) | [link](https://rebase.neb.com/rebase/rebase.html) |
+| `dna-cloning` | `rna-duplex-hybrid` | RNA Duplex & siRNA/ASO Target Designer | `MIT` | Lorenz et al., 2011 (ViennaRNA duplexfold); Reynolds et al., Nat. Biotechnol. 2004 | [link](https://www.tbi.univie.ac.at/RNA/) |
 | `dna-cloning` | `sanger-verify` | Sanger Sequencing Clone Verification | `MIT` | Cock et al., Bioinformatics 2009 (Biopython ABI Parser) | [link](https://biopython.org/) |
 | `dna-cloning` | `viennarna-fold` | ViennaRNA Secondary Structure Fold | `MIT` | Lorenz et al., Algorithms Mol. Biol. 2011 (ViennaRNA) | [link](https://www.tbi.univie.ac.at/RNA/) |
 | `docking` | `autodock-gpu` | AutoDock-GPU Docking | `LGPL-2.1-or-later` | Santos-Martins et al., J. Chem. Theory Comput. 2021 (AutoDock-GPU) | [link](https://github.com/ccsb-scripps/AutoDock-GPU) |
@@ -85,6 +88,7 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 | `genomics-ngs` | `bcftools-call` | BCFtools Variant Calling | `MIT` | Danecek et al., GigaScience 2021 (SAMtools/BCFtools) | [link](https://samtools.github.io/bcftools/) |
 | `genomics-ngs` | `fastp-qc` | fastp FASTQ Read QC & Trimming | `MIT` | Chen et al., Bioinformatics 2018 (fastp) | [link](https://github.com/OpenGene/fastp) |
 | `genomics-ngs` | `minimap2-align` | Minimap2 Read & Genome Alignment | `MIT` | Li, Bioinformatics 2018 (minimap2) | [link](https://lh3.github.io/minimap2/) |
+| `genomics-ngs` | `prodigal-orf-predict` | Prodigal Prokaryotic Gene Predictor | `GPL-3.0-or-later` | Hyatt et al., BMC Bioinformatics 2010 (Prodigal) | [link](https://github.com/hyattpd/Prodigal) |
 | `genomics-ngs` | `rnaseq-quant` | Salmon RNA-Seq Quantification | `GPL-3.0-or-later` | Patro et al., Nature Methods 2017 (Salmon) | [link](https://salmon.readthedocs.io/) |
 | `genomics-ngs` | `samtools-bam` | Samtools Filter, Sort & BAM Stats | `MIT` | Danecek et al., GigaScience 2021 (SAMtools/BCFtools) | [link](https://www.htslib.org/) |
 | `genomics-ngs` | `variant-effect-annotate` | Variant-to-Protein Effect Annotator | `MIT` | LocalBiolab Coding Effect Annotator (Standard / Bacterial Genetic Codes) | [link](https://samtools.github.io/bcftools/) |
@@ -95,11 +99,14 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 | `homology` | `motif-scan` | PROSITE & Functional Motif Scanner | `MIT` | Sigrist et al., Nucleic Acids Research 2013 (PROSITE Pattern Syntax) | [link](https://prosite.expasy.org/scanprosite/) |
 | `homology` | `pairwise-align` | Pairwise Sequence Aligner & Dotplot | `MIT` | Needleman & Wunsch, JMB 1970; Smith & Waterman, JMB 1981; Henikoff & Henikoff, PNAS 1992 (BLOSUM62) | [link](https://en.wikipedia.org/wiki/Sequence_alignment) |
 | `protein-design` | `abnumber-cdr` | AbNumber Antibody CDR Annotation | `MIT` | Prihoda et al., mAbs 2022 (AbNumber); Dunbar & Deane, Bioinformatics 2016 (ANARCI) | [link](https://abnumber.readthedocs.io/) |
+| `protein-design` | `antibody-hlt-prep` | Antibody HLT Framework Prep | `MIT` | Dunbar & Deane, Bioinformatics 2016 (ANARCI / Chothia HLT numbering) | [link](https://github.com/RosettaCommons/RFantibody) |
 | `protein-design` | `antifold` | AntiFold Antibody Inverse Folding | `BSD-3-Clause` | Høie et al., Bioinformatics 2025 (AntiFold) | [link](https://github.com/oxpig/AntiFold) |
+| `protein-design` | `enzyme-active-site-qc` | Enzyme Active-Site & Theozyme Geometry QC | `MIT` | Siegel et al., Science 2010 (Theozyme Geometry); Yeh et al., Nature 2023 (De Novo Enzyme QC) | [link](https://en.wikipedia.org/wiki/Theozyme) |
 | `protein-design` | `ligandmpnn` | LigandMPNN Pocket & Enzyme Design | `MIT` | Dauparas et al., Nature Methods 2025 (LigandMPNN) | [link](https://github.com/dauparas/LigandMPNN) |
 | `protein-design` | `proteinmpnn` | ProteinMPNN Inverse Folding | `MIT` | Dauparas et al., Science 2022 (ProteinMPNN) | [link](https://github.com/dauparas/ProteinMPNN) |
 | `protein-design` | `rfantibody` | RFantibody De Novo Antibody Designer | `MIT` | Bennett et al., Nature 2025 / RosettaCommons (RFantibody) | [link](https://github.com/RosettaCommons/RFantibody) |
 | `protein-design` | `rfdiffusion-aa` | RFdiffusion All-Atom Pocket Generator | `BSD-3-Clause` | Krishna et al., Science 2024 (RFdiffusionAA) | [link](https://github.com/baker-laboratory/rf_diffusion_all_atom) |
+| `protein-design` | `rfdiffusion3` | RFdiffusion3 All-Atom Designer (RFD3) | `BSD-3-Clause` | Butcher et al., Baker Lab / RosettaCommons 2025 (RFdiffusion3 / Foundry) | [link](https://github.com/RosettaCommons/foundry) |
 | `protein-design` | `thermompnn` | ThermoMPNN Stability (ddG) | `MIT` | Dieckhaus et al., PNAS 2024 (ThermoMPNN) | [link](https://github.com/Kuhlman-Lab/ThermoMPNN) |
 | `sequence-qc` | `cd-hit` | CD-HIT Redundancy Clustering | `GPL-2.0-only` | Fu et al., Bioinformatics 2012 (CD-HIT) | [link](https://github.com/weizhongli/cdhit/wiki) |
 | `sequence-qc` | `seq-length-filter` | Sequence Length Filter | `MIT` | LocalBiolab Sequence QC Utility (2026) | [link](https://en.wikipedia.org/wiki/FASTA_format) |
@@ -111,12 +118,13 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 | `structure` | `freesasa-sasa` | FreeSASA Solvent Accessibility | `MIT` | Mitternacht, F1000Research 2016 (FreeSASA) | [link](https://freesasa.github.io/) |
 | `structure` | `gromacs-ligand-prep` | GROMACS Ligand Prep (ACPYPE / GAFF2) | `GPL-3.0-or-later` | Sousa da Silva & Vranken, BMC Res. Notes 2012 (ACPYPE); Wang et al., J. Comput. Chem. 2004 (GAFF) | [link](https://github.com/alanwilter/acpype) |
 | `structure` | `gromacs-md` | GROMACS Production MD Simulation | `LGPL-2.1-or-later` | Abraham et al., SoftwareX 2015 (GROMACS) | [link](https://manual.gromacs.org/current/user-guide/mdrun-performance.html) |
-| `structure` | `gromacs-stability` | GROMACS MD Stability & Trajectory Analysis | `LGPL-2.1-or-later` | Abraham et al., SoftwareX 2015 (GROMACS) | [link](https://manual.gromacs.org/current/user-guide/cmdline.html) |
+| `structure` | `gromacs-stability` | GROMACS MD Stability, H-Bonds & Contacts | `LGPL-2.1-only` | Abraham et al., SoftwareX 2015 (GROMACS) | [link](https://manual.gromacs.org/current/user-guide/cmdline.html) |
 | `structure` | `gromacs-system-prep` | GROMACS Enzyme-Ligand System Prep | `LGPL-2.1-or-later` | Abraham et al., SoftwareX 2015 (GROMACS) | [link](https://manual.gromacs.org/current/user-guide/index.html) |
 | `structure` | `openfold3` | OpenFold3 Structure Prediction | `Apache-2.0` | Ahdritz et al., Nature Methods 2024 / OpenFold Consortium (OpenFold3) | [link](https://github.com/aqlaboratory/openfold-3) |
 | `structure` | `openmm-relax` | OpenMM Energy Minimization & Relax | `MIT` | Eastman et al., PLOS Comput. Biol. 2017 (OpenMM) | [link](https://openmm.org/) |
 | `structure` | `pdbfixer-prep` | PDBFixer Structure Repair | `MIT` | Eastman et al., PLOS Comput. Biol. 2017 (OpenMM / PDBFixer) | [link](https://github.com/openmm/pdbfixer) |
 | `structure` | `prodigy-affinity` | PRODIGY Binding Affinity Prediction | `Apache-2.0` | Xue et al., Bioinformatics 2016 (PRODIGY) | [link](https://github.com/haddocking/prodigy) |
+| `structure` | `propka-pka` | PROPKA3 Enzyme pKa & Protonation Predictor | `LGPL-2.1-only` | Olsson et al., J. Chem. Theory Comput. 2011 (PROPKA3) | [link](https://github.com/jensengroup/propka) |
 | `structure` | `ramachandran-qc` | Ramachandran & Backbone Geometry QC | `MIT` | Ramachandran et al., JMB 1963; Lovell et al., Proteins 2003 | [link](https://en.wikipedia.org/wiki/Ramachandran_plot) |
-| `structure` | `structure-rmsd` | 3D Structure RMSD & Kabsch Superposition | `MIT` | Kabsch, Acta Cryst. A 1976; Zhang & Skolnick, Proteins 2004 (TM-score) | [link](https://en.wikipedia.org/wiki/Root_mean_square_deviation_of_atomic_positions) |
+| `structure` | `structure-rmsd` | 3D Structure RMSD & Design Self-Consistency | `MIT` | Kabsch, Acta Cryst. A 1976; Zhang & Skolnick 2004 (TM-score); Watson et al., Nature 2023 | [link](https://en.wikipedia.org/wiki/Root_mean_square_deviation_of_atomic_positions) |
 | `structure` | `usalign-align` | US-align 3D Structure Alignment | `MIT` | Zhang et al., Nature Methods 2022 (US-align) | [link](https://zhanggroup.org/US-align/) |

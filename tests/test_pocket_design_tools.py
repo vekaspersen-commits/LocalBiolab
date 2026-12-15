@@ -35,14 +35,17 @@ class PocketDesignToolsTests(unittest.TestCase):
         self.assertEqual(lig.category, "protein-design")
         self.assertEqual(rfd.category, "protein-design")
 
-        preset_path = PRESETS_DIR / "fullstack-denovo-protein-antibody-design.localbiolab.yaml"
+        preset_path = PRESETS_DIR / "flagship-3-denovo-enzyme-design.localbiolab.yaml"
         self.assertTrue(preset_path.is_file())
         preset = load_preset(preset_path)
         order = validate_graph(preset, self.registry)
-        self.assertEqual(len(order), 12)
+        self.assertEqual(len(order), 8)
         self.assertLess(order.index("fetch_ligand_complex"), order.index("generate_pocket"))
         self.assertLess(order.index("generate_pocket"), order.index("design_pocket_seqs"))
-        self.assertLess(order.index("design_pocket_seqs"), order.index("cofold_boltz"))
+        self.assertLess(order.index("design_pocket_seqs"), order.index("cofold_complex"))
+        self.assertLess(order.index("design_pocket_seqs"), order.index("predict_kinetics"))
+        self.assertLess(order.index("cofold_complex"), order.index("check_active_site_qc"))
+        self.assertLess(order.index("cofold_complex"), order.index("rank_self_consistency"))
         src = compile_script(preset, self.registry)
         compile(src, preset_path.name, "exec")
 
@@ -92,16 +95,53 @@ class PocketDesignToolsTests(unittest.TestCase):
         self.assertEqual(rfab_mod._format_hotspots(""), "")
         self.assertEqual(rfab_mod._format_design_loops("H1:7,H2:6,H3:5-13"), "[H1:7,H2:6,H3:5-13]")
 
-        preset_path = PRESETS_DIR / "fullstack-denovo-protein-antibody-design.localbiolab.yaml"
+        preset_path = PRESETS_DIR / "flagship-4-denovo-nanobody-design.localbiolab.yaml"
         self.assertTrue(preset_path.is_file())
         preset = load_preset(preset_path)
         order = validate_graph(preset, self.registry)
+        self.assertEqual(len(order), 9)
+        self.assertLess(order.index("fetch_framework"), order.index("prep_hlt"))
+        self.assertLess(order.index("prep_hlt"), order.index("design_nanobody"))
         self.assertLess(order.index("fetch_antigen"), order.index("clean_antigen"))
         self.assertLess(order.index("clean_antigen"), order.index("design_nanobody"))
         self.assertLess(order.index("design_nanobody"), order.index("design_cdr_seqs"))
         self.assertLess(order.index("design_cdr_seqs"), order.index("annotate_cdrs"))
         src = compile_script(preset, self.registry)
         compile(src, preset_path.name, "exec")
+
+    def test_rfdiffusion3_discovery_helpers_and_pixi_toml(self) -> None:
+        rfd3 = self.registry.get("rfdiffusion3")
+        self.assertEqual(rfd3.category, "protein-design")
+
+        rfd3_mod = _load_mod("rfd3_mod", rfd3.directory / "run_rfdiffusion3.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp)
+            pdb = tpath / "complex.pdb"
+            pdb.write_text(
+                "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\n"
+                "HETATM    2  C1  OQO A 201       2.000   0.000   0.000  1.00  0.00           C\n"
+                "HETATM    3  O   HOH A 301       1.000   1.000   1.000  1.00  0.00           O\n"
+                "END\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(rfd3_mod._detect_ligand_resname(pdb), "OQO")
+            spec = rfd3_mod._build_rfd3_spec("40-60,A45-47,40-60", pdb, "oqo")
+            self.assertEqual(
+                spec["design_spec"],
+                {
+                    "contig": "40-60,A45-47,40-60",
+                    "input": str(pdb),
+                    "ligand": "OQO",
+                },
+            )
+            uncond = rfd3_mod._build_rfd3_spec("120-120", None, "auto")
+            self.assertEqual(uncond["design_spec"], {"contig": "120-120"})
+
+            nv_hw = HostHardware("Linux", True, 16, 32.0, 100.0, "NVIDIA RTX PRO 2000 Blackwell", 8.0, "pixi", "/bin/pixi")
+            em_nv = EnvManager(env_root=tpath / "nv", state_path=tpath / "s.json", hw=nv_hw)
+            toml_nv = em_nv.render_pixi_toml(rfd3)
+            self.assertIn('name = "cuda-linux-64"', toml_nv)
+            self.assertIn('"cuda-version" = ">=12.0,<13"', toml_nv)
 
 
 if __name__ == "__main__":

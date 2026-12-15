@@ -1,25 +1,30 @@
 schema_version: "1.0"
 id: structure-rmsd
-name: 3D Structure RMSD & Kabsch Superposition
-version: "1.0.0"
+name: 3D Structure RMSD & Design Self-Consistency
+version: "1.1.0"
 category: structure
 description:
-  summary: Superposes a mobile 3D protein structure (PDB/mmCIF) onto a reference structure using Kabsch SVD alignment on C-alpha atoms and computes RMSD, TM-score, and per-residue C-alpha deviations.
-  when_to_use: Use after OpenFold3 prediction or mutant modeling to compare wild-type vs mutant backbones, compute RMSD and TM-score, and export an aligned PDB plus a per-residue deviation chart.
-  citation: "Kabsch, Acta Cryst. A 1976; Zhang & Skolnick, Proteins 2004 (TM-score)"
+  summary: Superposes mobile 3D protein backbones (PDB/mmCIF) onto reference or designed structures via Kabsch SVD alignment to compute scRMSD, TM-score, per-residue C-alpha deviations, catalytic motif RMSD, mean pLDDT, and optional ThermoMPNN ddG integration.
+  when_to_use: "Use after OpenFold3, Boltz-2, RFdiffusion-AA, or OpenMM relax to quantify structural similarity (RMSD / TM-score) and check de novo design self-consistency (designable gate: scRMSD <= 2.0 A, pLDDT >= 80)."
+  citation: "Kabsch, Acta Cryst. A 1976; Zhang & Skolnick 2004 (TM-score); Watson et al., Nature 2023"
   docs_url: "https://en.wikipedia.org/wiki/Root_mean_square_deviation_of_atomic_positions"
 ports:
   inputs:
     - name: reference_structure
-      label: Reference 3D Structure (PDB/mmCIF)
+      label: Reference or Designed Structure (PDB/mmCIF)
       type: structure.any
       cardinality: single
       required: true
     - name: mobile_structure
-      label: Mobile 3D Structure to Align (PDB/mmCIF)
+      label: Mobile or Refolded Structure (PDB/mmCIF)
       type: structure.any
       cardinality: single
       required: true
+    - name: ddg_table
+      label: Stability Scan Table (Optional ThermoMPNN TSV)
+      type: table.any
+      cardinality: single
+      required: false
   outputs:
     - name: aligned_structure
       label: Superposed Mobile Structure (PDB)
@@ -28,19 +33,19 @@ ports:
       required: true
       filename: superposed_mobile.pdb
     - name: per_residue_rmsd
-      label: Per-Residue C-alpha Deviation (TSV)
+      label: Per-Residue C-alpha Deviation & pLDDT (TSV)
       type: table.tsv
       cardinality: single
       required: true
       filename: per_residue_rmsd.tsv
     - name: rmsd_plot
-      label: Per-Residue Backbone Deviation Plot (PNG)
+      label: Backbone Deviation & Designability Plot (PNG)
       type: image.png
       cardinality: single
       required: true
       filename: structure_rmsd_profile.png
     - name: summary_report
-      label: Structural Alignment Metrics (JSON)
+      label: Structural Alignment & QC Summary (JSON)
       type: report.json
       cardinality: single
       required: true
@@ -56,6 +61,25 @@ parameters:
     type: string
     default: "A"
     help: Chain identifier to use from the mobile structure (leave empty to take the first protein chain).
+  - name: scrmsd_pass_a
+    label: Designable scRMSD Gate (<= A)
+    type: number
+    default: 2.0
+    min: 0.5
+    max: 5.0
+    help: Self-consistency C-alpha RMSD threshold (2.0 A standard) used to evaluate de novo scaffold designability.
+  - name: plddt_pass
+    label: Designable pLDDT Gate (>= score)
+    type: number
+    default: 80.0
+    min: 40.0
+    max: 95.0
+    help: Minimum mean B-factor/pLDDT confidence score from the refolded mobile structure (0-1 scales automatically to 0-100).
+  - name: motif_residues
+    label: Catalytic Motif Residues (Optional)
+    type: string
+    default: ""
+    help: Optional comma-separated 1-based residue numbers (e.g. "57,102,195") to compute motif-only C-alpha RMSD.
 backends:
   local:
     env:
@@ -72,6 +96,7 @@ backends:
       - "{inputs.reference_structure}"
       - "--mob"
       - "{inputs.mobile_structure}"
+      - "--ddg-table={inputs.ddg_table}"
       - "--pdb-out"
       - "{outputs.aligned_structure}"
       - "--table-out"
@@ -82,6 +107,9 @@ backends:
       - "{outputs.summary_report}"
       - "--ref-chain={params.ref_chain}"
       - "--mob-chain={params.mobile_chain}"
+      - "--scrmsd-pass={params.scrmsd_pass_a}"
+      - "--plddt-pass={params.plddt_pass}"
+      - "--motif-residues={params.motif_residues}"
     requirements:
       cpu_cores:
         min: 1
@@ -93,6 +121,6 @@ backends:
       gpu:
         mode: none
         vram_gb: 0
-      env_size_mb: 200
+      env_size_mb: 165
       db_size_gb: 0
 license: MIT

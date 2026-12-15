@@ -1,0 +1,115 @@
+schema_version: "1.0"
+id: mrna-stability-design
+name: mRNA Codon & Secondary Structure Optimizer
+version: "1.0.0"
+category: dna-cloning
+description:
+  summary: Jointly optimizes host codon usage (CAI), 5'-start accessibility (low hairpin interference for ribosome loading), CDS thermodynamic stability (MFE), and optional uridine depletion for therapeutic or recombinant mRNA transcripts.
+  when_to_use: Use when preparing an mRNA or synthetic gene sequence to maximize translation efficiency and structural half-life before folding checks or gene synthesis.
+  citation: "Lorenz et al., Algorithms Mol. Biol. 2011 (ViennaRNA); Kudla et al., Science 2009 (5' mRNA folding)"
+  docs_url: "https://www.tbi.univie.ac.at/RNA/"
+ports:
+  inputs:
+    - name: protein_or_cds
+      label: Protein or Coding DNA/RNA (FASTA)
+      type: sequence.any.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: optimized_mrna
+      label: Optimized mRNA Transcript (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: optimized_mrna.fasta
+    - name: metrics_table
+      label: Sliding-Window Folding & Candidate Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: mrna_design_metrics.tsv
+    - name: folding_plot
+      label: 5' Accessibility & CDS MFE Profile (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: mrna_folding_profile.png
+    - name: summary_report
+      label: mRNA Design Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: mrna_design_summary.json
+parameters:
+  - name: host_organism
+    label: Expression Host
+    type: enum
+    default: "human"
+    options: ["human", "e_coli", "s_cerevisiae"]
+    help: Target organism codon frequency weights for CAI calculation and synonym selection.
+  - name: utr5_sequence
+    label: Optional 5'-UTR Prefix (RNA/DNA)
+    type: string
+    default: "GGAAUAA"
+    help: 5'-UTR leader prepended ahead of the start codon when evaluating ribosome-loading accessibility in the first 45 nt.
+  - name: deplete_uridine
+    label: Favor Uridine-Depleted Synonymous Codons
+    type: boolean
+    default: true
+    help: Biases synonymous codon selection away from U-rich codons (common strategy for IVT mRNA immunogenicity reduction).
+  - name: candidates_to_screen
+    label: Candidate Transcripts to Screen
+    type: integer
+    default: 24
+    min: 5
+    max: 100
+    help: Number of stochastic codon-sampled variants folded via ViennaRNA before picking the top-scoring design.
+  - name: temperature_c
+    label: Folding Temperature (C)
+    type: number
+    default: 37.0
+    min: 20.0
+    max: 65.0
+    help: Folding temperature in Celsius for ViennaRNA minimum free energy calculations.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        viennarna: ">=2.6"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/design_mrna.py"
+      - "--input"
+      - "{inputs.protein_or_cds}"
+      - "--fasta-out"
+      - "{outputs.optimized_mrna}"
+      - "--table-out"
+      - "{outputs.metrics_table}"
+      - "--plot-out"
+      - "{outputs.folding_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--host={params.host_organism}"
+      - "--utr5={params.utr5_sequence}"
+      - "--deplete-u={params.deplete_uridine}"
+      - "--candidates={params.candidates_to_screen}"
+      - "--temp={params.temperature_c}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: MIT

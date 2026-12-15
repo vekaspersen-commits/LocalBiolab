@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import argparse
 import csv
+import sys
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 _AA_ORDER = "ARNDCQEGHILKMFPSTWYV"
 # Standard upper-triangle values packed symmetrically for BLOSUM62
@@ -290,22 +297,53 @@ def main() -> int:
                 xs.append(pos_a + 1)
                 ys.append(pb)
 
-    fig, ax = plt.subplots(figsize=(6.4, 5.8), dpi=220)
-    ax.scatter(xs, ys, s=6, color="#2563EB", alpha=0.8)
-    ax.set_xlim(1, max(2, len(a_clean)))
-    ax.set_ylim(1, max(2, len(b_clean)))
-    ax.invert_yaxis()
-    ax.set_xlabel(f"{sid_a} ({len(a_clean)})", fontsize=10)
-    ax.set_ylabel(f"{sid_b} ({len(b_clean)})", fontsize=10)
+    plot_p = args.plot_out.resolve()
+    pts_lines = ["pos_a\tpos_b"] + [f"{xv}\t{yv}" for xv, yv in zip(xs, ys)]
+    (plot_p.parent / "dotplot_points.tsv").write_text("\n".join(pts_lines) + "\n", encoding="utf-8")
+
+    apply_publication_style(despine=False, grid_axis="both")
+    fig, ax = plt.subplots(figsize=(6.4, 6.0), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=False, grid_axis="both", ax=ax)
+    ax.scatter(xs, ys, s=8, color="#2563EB", alpha=0.82, edgecolors="none", zorder=3)
+    ax.set_xlim(0, max(2, len(a_clean)) + 1)
+    ax.set_ylim(0, max(2, len(b_clean)) + 1)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel(f"{sid_a} ({len(a_clean)} res)", fontsize=11.0, fontweight="bold")
+    ax.set_ylabel(f"{sid_b} ({len(b_clean)} res)", fontsize=11.0, fontweight="bold")
     ax.set_title(
         f"Pairwise Dotplot (w={w}) | Identity: {res['identity_pct']}% | Score: {res['score']}",
-        fontsize=10.5,
+        fontsize=11.5,
         fontweight="bold",
+        pad=10,
     )
-    ax.grid(True, linestyle="--", alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(args.plot_out, dpi=220, bbox_inches="tight")
-    plt.close(fig)
+
+    dot_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Pairwise Sequence Identity Dotplot."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+
+HERE = Path(__file__).resolve().parent
+xs, ys = [], []
+with (HERE / "dotplot_points.tsv").open("r", encoding="utf-8") as fh:
+    _ = fh.readline()
+    for line in fh:
+        p = line.rstrip("\\n").split("\\t")
+        if len(p) >= 2:
+            xs.append(int(p[0])); ys.append(int(p[1]))
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(6.4, 6.0), dpi=300, facecolor="#FFFFFF")
+ax.grid(True, color="#D1D5DB", lw=0.65, zorder=0)
+ax.scatter(xs, ys, s=8, color="#2563EB", alpha=0.82, edgecolors="none", zorder=3)
+ax.set_xlim(0, {max(2, len(a_clean)) + 1}); ax.set_ylim(0, {max(2, len(b_clean)) + 1})
+ax.set_aspect("equal", adjustable="box")
+ax.set_xlabel("{sid_a} ({len(a_clean)} res)", fontsize=11.0, fontweight="bold")
+ax.set_ylabel("{sid_b} ({len(b_clean)} res)", fontsize=11.0, fontweight="bold")
+ax.set_title("Pairwise Dotplot (w={w}) | Identity: {res['identity_pct']}%", fontsize=11.5, fontweight="bold")
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=dot_script, close=True)
 
     print(f"pairwise-align completed: {res['identity_pct']}% identity across {res['aligned_length']} cols.")
     return 0

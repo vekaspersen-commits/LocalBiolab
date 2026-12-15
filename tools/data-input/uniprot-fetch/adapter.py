@@ -259,6 +259,8 @@ def run(
     del inputs
     progress = context.get("progress")
     mode = str(params.get("fetch_mode", "accession")).strip().lower()
+    if mode == "query":
+        mode = "search"
     if mode not in ("accession", "search"):
         raise ValueError(f"Unsupported fetch_mode {mode!r}: expected 'accession' or 'search'.")
 

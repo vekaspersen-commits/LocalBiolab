@@ -99,9 +99,9 @@ parameters:
   - name: compute_device
     label: Compute Device
     type: enum
-    default: "auto"
-    options: ["auto", "gpu", "cpu"]
-    help: "auto uses CUDA (NVIDIA) or OpenCL (AMD/Intel) when available and falls back to multi-threaded CPU; gpu requires a GPU; cpu forces CPU-only execution."
+    default: "gpu"
+    options: ["gpu", "auto", "cpu"]
+    help: "gpu accelerates MD on CUDA (NVIDIA) or OpenCL (AMD/Intel) and uses CPU if GROMACS GPU support is absent; auto probes GPU/CPU automatically; cpu forces CPU-only execution."
   - name: movie_frames
     label: 3D Trajectory Movie Frames
     type: integer

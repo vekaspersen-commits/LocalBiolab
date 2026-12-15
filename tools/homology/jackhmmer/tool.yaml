@@ -38,7 +38,7 @@ parameters:
   - name: database
     label: Target Protein Database
     type: enum
-    default: "swissprot"
+    default: "uniprot"
     options: ["swissprot", "uniprot", "refprot", "pdb", "rp75"]
     help: Reference database to search in Online mode (avoids downloading ~300 GB locally).
   - name: cutoff_mode

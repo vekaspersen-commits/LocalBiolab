@@ -1,0 +1,125 @@
+schema_version: "1.0"
+id: rfdiffusion3
+name: RFdiffusion3 All-Atom Designer (RFD3)
+version: "1.0.0"
+category: protein-design
+description:
+  summary: Generates all-atom de novo proteins, ligand-binding pockets, and catalytic motif scaffolds with native side-chain and small-molecule/DNA conditioning using RosettaCommons RFdiffusion3 (Foundry).
+  when_to_use: Use instead of legacy RFdiffusionAA when designing new enzyme pockets, ligand binders, or functional-site scaffolds on modern GPUs (including RTX 40/50/Blackwell CUDA 12.8+) or multi-core CPUs.
+  citation: "RosettaCommons Foundry / Baker Lab, Science 2025 (RFdiffusion3)"
+  docs_url: "https://github.com/RosettaCommons/foundry"
+ports:
+  inputs:
+    - name: input_structure
+      label: Optional Input Complex / Motif (PDB or mmCIF)
+      type: structure.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: best_design_pdb
+      label: Top Generated Design (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: rfdiffusion3_best_design.pdb
+    - name: best_design_cif
+      label: Top Generated All-Atom Design (mmCIF)
+      type: structure.mmcif
+      cardinality: single
+      required: true
+      filename: rfdiffusion3_best_design.cif
+    - name: all_designs_pdb
+      label: All Generated Designs (Multi-MODEL PDB)
+      type: structure.pdb
+      cardinality: multi
+      required: true
+      filename: rfdiffusion3_all_designs.pdb
+    - name: design_metrics
+      label: Design Geometry & Summary Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: rfdiffusion3_metrics.tsv
+    - name: summary_report
+      label: RFdiffusion3 Run Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: rfdiffusion3_summary.json
+parameters:
+  - name: contigs
+    label: Contig Specification
+    type: string
+    default: "120-120"
+    help: "RFD3 contig specification (e.g. '120-120' for a 120-residue de novo pocket, or '40-60,A45-47,40-60' to scaffold active-site motif residues)."
+  - name: ligand_resname
+    label: Target Ligand Code ('auto', 'none', or code)
+    type: string
+    default: "auto"
+    help: Three-letter residue code of the small molecule in Input Structure ('auto' detects the first non-water ligand when an input structure is wired; 'none' disables ligand conditioning).
+  - name: num_designs
+    label: Number of Designs to Sample
+    type: integer
+    default: 2
+    min: 1
+    max: 32
+    help: Number of parallel diffusion samples generated per batch (2-4 for quick exploration; 8-16 for production).
+  - name: diffusion_steps
+    label: Diffusion Steps (num_timesteps)
+    type: integer
+    default: 50
+    min: 4
+    max: 200
+    help: Number of denoising steps during inference (4-15 for quick smoke tests, 50 for fast runs, 200 for production quality).
+  - name: compute_device
+    label: Compute Device
+    type: enum
+    default: "gpu"
+    options: ["gpu", "auto", "cpu"]
+    help: "gpu runs on CUDA (with PyTorch cu128 supporting Ampere/Ada/Hopper/Blackwell GPUs); auto falls back to CPU if CUDA fails; cpu forces CPU execution."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+        pip: "*"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/run_rfdiffusion3.py"
+      - "--input={inputs.input_structure}"
+      - "--best-pdb-out"
+      - "{outputs.best_design_pdb}"
+      - "--best-cif-out"
+      - "{outputs.best_design_cif}"
+      - "--all-pdb-out"
+      - "{outputs.all_designs_pdb}"
+      - "--metrics-out"
+      - "{outputs.design_metrics}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--contigs={params.contigs}"
+      - "--ligand={params.ligand_resname}"
+      - "--num-designs={params.num_designs}"
+      - "--diffusion-steps={params.diffusion_steps}"
+      - "--compute-device={params.compute_device}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 8.0
+        recommended: 16.0
+      gpu:
+        mode: optional
+        vram_gb: 8.0
+      env_size_mb: 3800
+      db_size_gb: 2.5
+license: BSD-3-Clause
+upstream_constraints: First run installs PyTorch (CUDA 12.8 cu128 on NVIDIA GPUs for RTX 40/50/Blackwell sm_120 support) + rc-foundry[rfd3] into the isolated Pixi environment and downloads RFD3 model checkpoints (~2.5 GB) via 'foundry install rfd3' into ~/.local/share/localbiolab/cache/rfdiffusion3/checkpoints.

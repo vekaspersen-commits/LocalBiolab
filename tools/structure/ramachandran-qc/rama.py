@@ -6,10 +6,17 @@ import argparse
 import csv
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import numpy as np
+
+from localbiolab.pubplot import apply_publication_style, repel_labels, save_publication_figure
 
 
 def _tokenize_cif(line: str) -> list[str]:
@@ -268,32 +275,92 @@ def main() -> int:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt  # noqa: E402
+    from matplotlib.patches import Rectangle  # noqa: E402
 
-    fig, ax = plt.subplots(figsize=(6.4, 6.2), dpi=220)
-    palette = {"favored": ("#10B981", 16), "allowed": ("#3B82F6", 18), "outlier": ("#EF4444", 26)}
+    apply_publication_style(despine=False, grid_axis="both")
+    fig, ax = plt.subplots(figsize=(6.8, 6.6), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=False, grid_axis="both", ax=ax)
+
+    # Canonical favored/allowed backbone regions (beta-sheet, right-handed alpha, left-handed alpha)
+    zones = [
+        ((-180, 75), 140, 105, "#D1FAE5", "Favored core"),
+        ((-125, -65), 95, 70, "#D1FAE5", None),
+        ((35, -10), 65, 80, "#D1FAE5", None),
+        ((-180, 40), 160, 140, "#EFF6FF", "Allowed margin"),
+        ((-165, -80), 145, 110, "#EFF6FF", None),
+    ]
+    seen_lbls: set[str] = set()
+    for (x0, y0), w, h, col, lbl in zones:
+        show_lbl = lbl if lbl and lbl not in seen_lbls else None
+        if show_lbl:
+            seen_lbls.add(show_lbl)
+        ax.add_patch(Rectangle((x0, y0), w, h, facecolor=col, edgecolor="none", alpha=0.55 if col == "#EFF6FF" else 0.75, label=show_lbl, zorder=1))
+
+    palette = {"favored": ("#059669", 18), "allowed": ("#2563EB", 20), "outlier": ("#DC2626", 30)}
     for reg, (col, sz) in palette.items():
         pts = [(float(r["phi_deg"]), float(r["psi_deg"])) for r in rows if r["region"] == reg]
         if pts:
-            ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=sz, c=col, alpha=0.82, label=f"{reg.title()} ({len(pts)})")
+            ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=sz, c=col, alpha=0.86, edgecolors="#FFFFFF", linewidths=0.35, label=f"{reg.title()} ({len(pts)})", zorder=4)
 
-    ax.axhline(0, color="#94A3B8", linewidth=0.8, linestyle="--")
-    ax.axvline(0, color="#94A3B8", linewidth=0.8, linestyle="--")
+    outliers = [r for r in rows if r["region"] == "outlier"][:12]
+    if outliers:
+        repel_labels(
+            ax,
+            xs=[float(r["phi_deg"]) for r in outliers],
+            ys=[float(r["psi_deg"]) for r in outliers],
+            labels=[f"{r['resname']}{r['residue']}" for r in outliers],
+            fontsize=7.6,
+        )
+
+    ax.axhline(0, color="#64748B", linewidth=0.85, linestyle="--", zorder=2)
+    ax.axvline(0, color="#64748B", linewidth=0.85, linestyle="--", zorder=2)
     ax.set_xlim(-180, 180)
     ax.set_ylim(-180, 180)
     ax.set_xticks([-180, -120, -60, 0, 60, 120, 180])
     ax.set_yticks([-180, -120, -60, 0, 60, 120, 180])
-    ax.set_xlabel("Phi (deg)", fontsize=10)
-    ax.set_ylabel("Psi (deg)", fontsize=10)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel(r"$\phi$ (deg)", fontsize=11.5, fontweight="bold")
+    ax.set_ylabel(r"$\psi$ (deg)", fontsize=11.5, fontweight="bold")
     ax.set_title(
         f"Ramachandran QC ({summary['favored_pct']:.1f}% favored | {summary['outlier_count']} outliers | {summary['ca_clashes']} clashes)",
-        fontsize=10.5,
+        fontsize=11.5,
         fontweight="bold",
+        pad=10,
     )
-    ax.grid(True, linestyle=":", alpha=0.35)
-    ax.legend(loc="upper right", fontsize=8.5)
-    fig.tight_layout()
-    fig.savefig(args.plot_out, dpi=220, bbox_inches="tight")
-    plt.close(fig)
+    ax.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.2)
+
+    plot_p = args.plot_out.resolve()
+    table_p = args.table_out.resolve()
+    rama_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Ramachandran Backbone QC Plot."""
+import csv
+from pathlib import Path
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+
+HERE = Path(__file__).resolve().parent
+with (HERE / {table_p.name!r}).open("r", encoding="utf-8") as fh:
+    rows = list(csv.DictReader(fh, delimiter="\\t"))
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(6.8, 6.6), dpi=300, facecolor="#FFFFFF")
+for (x0, y0), w, h, col in [((-180, 75), 140, 105, "#D1FAE5"), ((-125, -65), 95, 70, "#D1FAE5"), ((35, -10), 65, 80, "#D1FAE5")]:
+    ax.add_patch(Rectangle((x0, y0), w, h, facecolor=col, edgecolor="none", alpha=0.7, zorder=1))
+for reg, (col, sz) in {{"favored": ("#059669", 18), "allowed": ("#2563EB", 20), "outlier": ("#DC2626", 30)}}.items():
+    pts = [(float(r["phi_deg"]), float(r["psi_deg"])) for r in rows if r["region"] == reg]
+    if pts:
+        ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=sz, c=col, alpha=0.86, label=f"{{reg.title()}} ({{len(pts)}})", zorder=4)
+ax.axhline(0, color="#64748B", lw=0.85, ls="--"); ax.axvline(0, color="#64748B", lw=0.85, ls="--")
+ax.set_xlim(-180, 180); ax.set_ylim(-180, 180)
+ax.set_xticks([-180, -120, -60, 0, 60, 120, 180]); ax.set_yticks([-180, -120, -60, 0, 60, 120, 180])
+ax.set_aspect("equal", adjustable="box")
+ax.set_xlabel(r"$\\phi$ (deg)", fontsize=11.5, fontweight="bold"); ax.set_ylabel(r"$\\psi$ (deg)", fontsize=11.5, fontweight="bold")
+ax.set_title("Ramachandran QC ({summary['favored_pct']:.1f}% favored | {summary['outlier_count']} outliers)", fontsize=11.5, fontweight="bold")
+ax.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.2)
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=rama_script, close=True)
 
     args.summary_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"ramachandran-qc analyzed {summary['total_residues']} residues ({summary['favored_pct']}% favored).")

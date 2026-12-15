@@ -5,8 +5,15 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sys
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 
 def _load_rdkit_mol(ligand_path: Path | None, smiles: str):
@@ -98,51 +105,146 @@ def compute_admet_metrics(mol, name: str) -> dict[str, Any]:
     }
 
 
-def render_molecule_card(mol, metrics: dict[str, Any], plot_out: Path) -> None:
+def render_molecule_card(mol, metrics: dict[str, Any], plot_out: Path, table_name: str = "ligand_admet.tsv") -> None:
     import io
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt  # noqa: E402
+    from matplotlib.patches import FancyBboxPatch  # noqa: E402
     from PIL import Image
     from rdkit import Chem
-    from rdkit.Chem import Draw
+    from rdkit.Chem import Draw, rdDepictor
 
-    no_h = Chem.RemoveHs(mol)
-    img = Draw.MolToImage(no_h, size=(520, 420))
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    buf.seek(0)
-    pil_img = Image.open(buf)
+    no_h = Chem.Mol(Chem.RemoveHs(mol))
+    no_h.RemoveAllConformers()
+    try:
+        rdDepictor.SetPreferCoordGen(True)
+    except Exception:
+        pass
+    rdDepictor.Compute2DCoords(no_h)
+    try:
+        no_h = Draw.PrepareMolForDrawing(no_h)
+    except Exception:
+        pass
 
-    fig, (ax_mol, ax_txt) = plt.subplots(1, 2, figsize=(10.2, 4.4), dpi=220, gridspec_kw={"width_ratios": [1.15, 1.0]})
+    pil_img = None
+    try:
+        from rdkit.Chem.Draw import rdMolDraw2D
+
+        drawer = rdMolDraw2D.MolDraw2DCairo(620, 500)
+        opts = drawer.drawOptions()
+        opts.padding = 0.08
+        opts.addStereoAnnotation = True
+        opts.bondLineWidth = 2.0
+        drawer.DrawMolecule(no_h)
+        drawer.FinishDrawing()
+        png_bytes = drawer.GetDrawingText()
+        pil_img = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+    except Exception:
+        img = Draw.MolToImage(no_h, size=(620, 500))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        pil_img = Image.open(buf).convert("RGBA")
+
+    apply_publication_style(despine=True, grid_axis=None)
+    fig, (ax_mol, ax_txt) = plt.subplots(
+        1,
+        2,
+        figsize=(11.4, 4.9),
+        dpi=300,
+        facecolor="#FFFFFF",
+        gridspec_kw={"width_ratios": [1.0, 1.32], "wspace": 0.08},
+    )
     ax_mol.imshow(pil_img)
     ax_mol.axis("off")
-    ax_mol.set_title(f"{metrics['ligand_name']} ({metrics['formula']})", fontsize=11, fontweight="bold")
+    ax_mol.set_title(
+        f"{metrics['ligand_name']} ({metrics['formula']})",
+        fontsize=12.0,
+        fontweight="bold",
+        color="#0F172A",
+        pad=8,
+    )
 
+    ax_txt.set_xlim(0.0, 1.0)
+    ax_txt.set_ylim(0.0, 1.0)
     ax_txt.axis("off")
     status_lip = "PASS" if metrics["lipinski_pass"] else f"FAIL ({metrics['lipinski_violations']} violations)"
     status_veb = "PASS" if metrics["veber_oral_pass"] else "FAIL"
+    pains_txt = f"{metrics['pains_alerts']} ({metrics['pains_details']})"
     lines = [
-        ("Molecular Weight", f"{metrics['mw_g_mol']} g/mol  (<=500)"),
-        ("cLogP (Lipophilicity)", f"{metrics['clogp']}  (<=5.0)"),
-        ("H-Bond Donors / Acceptors", f"{metrics['hbd']} / {metrics['hba']}  (<=5 / <=10)"),
-        ("Polar Surface Area (TPSA)", f"{metrics['tpsa_a2']} A^2  (<=140)"),
-        ("Rotatable Bonds / Rings", f"{metrics['rotatable_bonds']} / {metrics['ring_count']}"),
-        ("QED Druglikeness Score", f"{metrics['qed_score']}  (0-1 scale)"),
-        ("Lipinski Rule of 5", status_lip),
-        ("Veber Oral Bioavailability", status_veb),
-        ("PAINS Alerts", f"{metrics['pains_alerts']} ({metrics['pains_details']})"),
+        ("Molecular Weight", f"{metrics['mw_g_mol']} g/mol  (<= 500)", "#0F172A"),
+        ("cLogP (Lipophilicity)", f"{metrics['clogp']}  (<= 5.0)", "#0F172A"),
+        ("H-Bond Donors / Acceptors", f"{metrics['hbd']} / {metrics['hba']}  (<= 5 / <= 10)", "#0F172A"),
+        ("Polar Surface Area (TPSA)", f"{metrics['tpsa_a2']} A^2  (<= 140)", "#0F172A"),
+        ("Rotatable Bonds / Rings", f"{metrics['rotatable_bonds']} / {metrics['ring_count']}", "#0F172A"),
+        ("QED Druglikeness Score", f"{metrics['qed_score']}  (0-1 scale)", "#0F172A"),
+        ("Lipinski Rule of 5", status_lip, "#059669" if metrics["lipinski_pass"] else "#DC2626"),
+        ("Veber Oral Bioavailability", status_veb, "#059669" if metrics["veber_oral_pass"] else "#DC2626"),
+        ("PAINS Alerts", pains_txt, "#059669" if metrics["pains_alerts"] == 0 else "#DC2626"),
     ]
-    y = 0.92
-    ax_txt.text(0.02, 0.98, "ADMET & Druglikeness Scorecard", fontsize=11, fontweight="bold", va="top", color="#0F172A")
-    for k, v in lines:
-        ax_txt.text(0.02, y, f"{k}:", fontsize=8.8, fontweight="bold", va="top", color="#334155")
-        ax_txt.text(0.54, y, v, fontsize=8.8, va="top", color="#0F172A")
-        y -= 0.095
 
-    fig.tight_layout()
-    fig.savefig(plot_out, dpi=220, bbox_inches="tight")
-    plt.close(fig)
+    ax_txt.text(0.02, 0.96, "ADMET & Druglikeness Scorecard", fontsize=12.0, fontweight="bold", va="top", color="#0F172A")
+    ax_txt.plot([0.02, 0.98], [0.895, 0.895], color="#CBD5E1", lw=1.0)
+
+    row_h = 0.088
+    y_top = 0.865
+    for idx, (k, v, val_col) in enumerate(lines):
+        y_center = y_top - idx * row_h - row_h * 0.42
+        if idx % 2 == 0:
+            band = FancyBboxPatch(
+                (0.01, y_top - (idx + 1) * row_h + 0.006),
+                0.98,
+                row_h - 0.010,
+                boxstyle="round,pad=0.0,rounding_size=0.015",
+                facecolor="#F8FAFC",
+                edgecolor="none",
+            )
+            ax_txt.add_patch(band)
+        ax_txt.text(0.03, y_center, f"{k}:", fontsize=9.2, fontweight="bold", va="center", color="#334155")
+        ax_txt.text(
+            0.57,
+            y_center,
+            v,
+            fontsize=9.2,
+            fontweight="bold" if val_col != "#0F172A" else "normal",
+            va="center",
+            color=val_col,
+        )
+
+    admet_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Ligand ADMET Scorecard & Threshold Chart."""
+import csv
+from pathlib import Path
+import matplotlib.pyplot as plt
+
+HERE = Path(__file__).resolve().parent
+rows = list(csv.DictReader((HERE / {table_name!r}).open("r", encoding="utf-8"), delimiter="\\t"))
+m = rows[0]
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(8.0, 4.4), dpi=300, facecolor="#FFFFFF")
+ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+labels = ["MW / 500", "cLogP / 5", "HBD / 5", "HBA / 10", "TPSA / 140", "RotBonds / 10"]
+ratios = [
+    float(m["mw_g_mol"]) / 500.0,
+    float(m["clogp"]) / 5.0,
+    float(m["hbd"]) / 5.0,
+    float(m["hba"]) / 10.0,
+    float(m["tpsa_a2"]) / 140.0,
+    float(m["rotatable_bonds"]) / 10.0,
+]
+cols = ["#059669" if r <= 1.0 else "#DC2626" for r in ratios]
+ax.barh(labels, ratios, color=cols, edgecolor="#111827", lw=0.6)
+ax.axvline(1.0, color="#DC2626", ls="--", lw=1.1, label="Rule-of-5 / Veber limit (1.0)")
+ax.invert_yaxis()
+ax.set_xlabel("Fraction of Druglikeness Limit", fontsize=10.5, fontweight="bold")
+ax.set_title(f"{{m['ligand_name']}} ({{m['formula']}}) — QED {{m['qed_score']}}", fontsize=11.5, fontweight="bold")
+ax.legend(fontsize=8.5)
+fig.savefig(HERE / {plot_out.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_out.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_out, script_code=admet_script, close=True)
 
 
 def main() -> int:
@@ -167,7 +269,7 @@ def main() -> int:
         writer.writeheader()
         writer.writerow(metrics)
 
-    render_molecule_card(mol, metrics, args.plot_out)
+    render_molecule_card(mol, metrics, args.plot_out, table_name=args.table_out.name)
     args.summary_out.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     print(f"ligand-admet evaluated {metrics['ligand_name']}: MW={metrics['mw_g_mol']}, QED={metrics['qed_score']}, Lipinski={metrics['lipinski_pass']}.")
     return 0

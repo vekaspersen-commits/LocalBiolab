@@ -11,10 +11,16 @@ import sys
 import tempfile
 from pathlib import Path
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from Bio import Phylo  # noqa: E402
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure  # noqa: E402
 
 
 def _find_iqtree_bin() -> str:
@@ -36,11 +42,13 @@ def _extract_best_model(log_text: str, fallback: str) -> str:
     return fallback
 
 
-def _render_tree_plot(tree, plot_out: Path, best_model: str) -> None:
+def _render_tree_plot(tree, plot_out: Path, best_model: str, newick_str: str = "") -> None:
+    apply_publication_style(despine=True, grid_axis=None)
     terminals = tree.get_terminals()
     n_tips = max(4, len(terminals))
-    fig_h = min(22.0, max(5.2, 0.24 * n_tips + 1.8))
-    fig, ax = plt.subplots(figsize=(10.5, fig_h), dpi=300)
+    fig_h = min(22.0, max(5.2, 0.26 * n_tips + 1.8))
+    fig, ax = plt.subplots(figsize=(10.5, fig_h), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=True, grid_axis=None, ax=ax)
     tree.ladderize()
     label_fn = lambda clade: clade.name if clade.is_terminal() else (clade.name or "")
     Phylo.draw(
@@ -49,14 +57,38 @@ def _render_tree_plot(tree, plot_out: Path, best_model: str) -> None:
         do_show=False,
         label_func=label_fn,
     )
-    ax.set_title(f"Maximum-Likelihood Phylogeny ({best_model})", fontsize=12, fontweight="bold", pad=10)
-    ax.set_xlabel("Substitutions per site", fontsize=10)
+    ax.set_title(f"Maximum-Likelihood Phylogeny ({best_model})", fontsize=12.5, fontweight="bold", pad=12)
+    ax.set_xlabel("Substitutions per site", fontsize=11.0, fontweight="bold")
     ax.set_ylabel("")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    fig.tight_layout()
-    fig.savefig(plot_out, dpi=300, bbox_inches="tight")
-    plt.close(fig)
+
+    plot_p = Path(plot_out).resolve()
+    nwk_file = plot_p.parent / "tree.nwk"
+    if newick_str:
+        nwk_file.write_text(newick_str + "\n", encoding="utf-8")
+
+    phylo_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the IQ-TREE Maximum-Likelihood Phylogeny Plot."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+from Bio import Phylo
+
+HERE = Path(__file__).resolve().parent
+tree = Phylo.read(HERE / "tree.nwk", "newick")
+tree.ladderize()
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+n_tips = max(4, len(tree.get_terminals()))
+fig, ax = plt.subplots(figsize=(10.5, min(22.0, max(5.2, 0.26 * n_tips + 1.8))), dpi=300, facecolor="#FFFFFF")
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+Phylo.draw(tree, axes=ax, do_show=False, label_func=lambda c: c.name if c.is_terminal() else (c.name or ""))
+ax.set_title("Maximum-Likelihood Phylogeny ({best_model})", fontsize=12.5, fontweight="bold", pad=12)
+ax.set_xlabel("Substitutions per site", fontsize=11.0, fontweight="bold")
+ax.set_ylabel("")
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=phylo_script, close=True)
 
 
 def main() -> int:
@@ -115,7 +147,7 @@ def main() -> int:
         best_model = _extract_best_model(log_text, args.model)
 
         tree = Phylo.read(treefile, "newick")
-        _render_tree_plot(tree, plot_out, best_model)
+        _render_tree_plot(tree, plot_out, best_model, newick_str=newick_str)
 
         tsv_lines = ["node_type\tlabel\tbranch_length\tsupport\n"]
         for clade in tree.find_clades():

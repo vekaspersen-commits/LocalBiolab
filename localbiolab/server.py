@@ -459,6 +459,18 @@ def create_server(
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
+            if path == "/api/runs/html":
+                qs = parse_qs(urlparse(self.path).query)
+                resolved = self._resolve_run_file(qs)
+                if resolved is None:
+                    return
+                _, _, target = resolved
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    target.read_bytes(),
+                    content_type="text/html; charset=utf-8",
+                )
+                return
             if path == "/api/runs/image":
                 qs = parse_qs(urlparse(self.path).query)
                 resolved = self._resolve_run_file(qs)
@@ -794,7 +806,7 @@ def create_server(
                         rec = run_jobs[job_id]
                         rec["pause_requested"] = False
                         if rec["state"] in ("running", "paused"):
-                            rec["message"] = "Cancelling pipeline..."
+                            rec["message"] = "Stopping pipeline..."
                         snap = _public_snapshot(rec)
                     self._send_json(HTTPStatus.OK, snap)
                     return

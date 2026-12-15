@@ -55,12 +55,13 @@ _TITLE_TIME_RE = re.compile(r"\bt\s*=\s*([+-]?\d+(?:\.\d+)?)\b", re.IGNORECASE)
 
 _POLYMER_RESNAMES = frozenset(
     {
-        "ALA", "ARG", "ASN", "ASP", "CYS", "CYX", "GLN", "GLU", "GLY",
-        "HIS", "HID", "HIE", "HIP", "ILE", "LEU", "LYS", "MET", "MSE",
-        "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL", "SEC", "PYL",
+        "ALA", "ARG", "ASN", "ASP", "ASH", "CYS", "CYX", "CYM", "GLN", "GLU", "GLH", "GLY",
+        "HIS", "HID", "HIE", "HIP", "HSD", "HSE", "HSP", "ILE", "LEU", "LYS", "LYN", "MET",
+        "MSE", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL", "SEC", "PYL", "ACE", "NME",
         "A", "C", "G", "U", "I", "DA", "DC", "DG", "DT", "DI",
     }
 )
+_WATER_RESNAMES = frozenset({"HOH", "WAT", "DOD", "SOL", "H2O"})
 
 
 def get_threedmol_js_bytes() -> bytes:
@@ -114,6 +115,24 @@ def normalize_pdbqt_to_pdb(raw_text: str) -> str:
             out_lines.append(pdb_line)
         else:
             out_lines.append(line)
+    return "\n".join(out_lines) + "\n"
+
+
+def normalize_pdb_ligands(raw_text: str) -> str:
+    """Promote non-polymer GROMACS ATOM ligands (e.g. LIG) to HETATM with inferred elements."""
+    out_lines: list[str] = []
+    for line in raw_text.splitlines():
+        rec = line[:6].strip().upper()
+        if rec == "ATOM" and len(line) >= 54:
+            padded = line.ljust(80)
+            comp = padded[17:20].strip().upper()
+            if comp and comp not in _POLYMER_RESNAMES and comp not in _WATER_RESNAMES:
+                atom_name = padded[12:16]
+                raw_elem = padded[76:78].strip()
+                elem = raw_elem or _infer_pdb_element(atom_name, "")
+                out_lines.append(f"HETATM{padded[6:76]}{elem:>2s}{padded[78:80]}")
+                continue
+        out_lines.append(line)
     return "\n".join(out_lines) + "\n"
 
 
@@ -223,6 +242,8 @@ def prepare_structure_payload(path: Path) -> dict[str, Any]:
     elif suffix == ".pdb":
         norm_text = raw_text
         fmt = "cif" if (looks_cif and not looks_pdb) else "pdb"
+        if fmt == "pdb" and not is_curvature_grid:
+            norm_text = normalize_pdb_ligands(norm_text)
     elif suffix == ".sdf":
         norm_text = raw_text
         fmt = "sdf"

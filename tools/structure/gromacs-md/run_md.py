@@ -7,10 +7,17 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.mol_viewer import normalize_pdb_ligands
 
 
 def _run(
@@ -55,8 +62,17 @@ def _run_mdrun_stage(
         return "cpu"
 
     if compute_device == "gpu":
-        _run([*base, "-nb", "gpu"], cwd=cwd)
-        return f"gpu ({gpu_backend})"
+        res_gpu = subprocess.run([*base, "-nb", "gpu"], cwd=cwd, capture_output=True, text=True)
+        if res_gpu.returncode == 0:
+            return f"gpu ({gpu_backend})"
+        print(f"[gromacs-md] GPU mdrun failed for stage '{deffnm}'; falling back to CPU.", file=sys.stderr)
+        res_cpu = subprocess.run([*base, "-nb", "cpu"], cwd=cwd, capture_output=True, text=True)
+        if res_cpu.returncode != 0:
+            raise RuntimeError(
+                f"mdrun failed on both GPU and CPU fallback for stage '{deffnm}'.\n"
+                f"GPU STDERR:\n{res_gpu.stderr}\nCPU STDERR:\n{res_cpu.stderr}"
+            )
+        return "cpu (fallback)"
 
     # compute_device == "auto": let GROMACS use CUDA/OpenCL if present, otherwise fall back to CPU
     res = subprocess.run(base, cwd=cwd, capture_output=True, text=True)
@@ -354,7 +370,7 @@ def _export_trajectory_movie(
 
     if blocks:
         out_lines = [line for blk in blocks for line in blk] + ["END"]
-        movie_out.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+        movie_out.write_text(normalize_pdb_ligands("\n".join(out_lines) + "\n"), encoding="utf-8")
     return len(blocks)
 
 
@@ -373,7 +389,7 @@ def main() -> None:
     parser.add_argument("--temperature", type=float, default=300.0)
     parser.add_argument("--pressure", type=float, default=1.0)
     parser.add_argument("--timestep-fs", type=float, default=2.0)
-    parser.add_argument("--compute-device", default="auto", choices=["auto", "gpu", "cpu"])
+    parser.add_argument("--compute-device", default="gpu", choices=["gpu", "auto", "cpu"])
     parser.add_argument("--movie-frames", type=int, default=50)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
@@ -447,6 +463,10 @@ def main() -> None:
             ["gmx", "trjconv", "-s", "prod.tpr", "-f", "prod.gro", "-o", str(pdb_out), "-pbc", "mol", "-center", "-n", "index.ndx"],
             cwd=work,
             stdin_text=f"Protein\n{protein_group}\n",
+        )
+        pdb_out.write_text(
+            normalize_pdb_ligands(pdb_out.read_text(encoding="utf-8", errors="ignore")),
+            encoding="utf-8",
         )
 
         movie_frames_exported = _export_trajectory_movie(

@@ -69,6 +69,20 @@ parameters:
     default: "auto"
     options: ["auto", "aa", "nt"]
     help: Label sequence lengths in amino acids ('aa') or nucleotides ('nt'); 'auto' detects automatically from sequence letters.
+  - name: lower_bound
+    label: Lower Length Cutoff Line (0 = auto 5th pct)
+    type: integer
+    default: 0
+    min: 0
+    max: 100000
+    help: Optional lower sequence-length threshold shown as a purple dotted vertical guide on the histogram (0 automatically uses the 5th percentile).
+  - name: upper_bound
+    label: Upper Length Cutoff Line (0 = auto 95th pct)
+    type: integer
+    default: 0
+    min: 0
+    max: 100000
+    help: Optional upper sequence-length threshold shown as a purple dotted vertical guide on the histogram (0 automatically uses the 95th percentile).
 backends:
   local:
     env:
@@ -77,6 +91,7 @@ backends:
       dependencies:
         python: "3.12.*"
         matplotlib: ">=3.8"
+        numpy: ">=1.26"
     command:
       - "python"
       - "{tool_dir}/stats.py"
@@ -95,6 +110,8 @@ backends:
       - "--custom-ranges={params.custom_ranges}"
       - "--strip-gaps={params.strip_gaps}"
       - "--unit={params.unit_label}"
+      - "--lower-bound={params.lower_bound}"
+      - "--upper-bound={params.upper_bound}"
     requirements:
       cpu_cores:
         min: 1

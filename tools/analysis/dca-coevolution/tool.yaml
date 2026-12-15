@@ -15,6 +15,11 @@ ports:
       type: alignment.msa.fasta
       cardinality: multi
       required: true
+    - name: reference_structure
+      label: Reference 3D Structure for Contact Validation (Optional PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: false
   outputs:
     - name: dca_couplings
       label: Top DCA Coevolving Pairs (TSV)
@@ -23,11 +28,17 @@ ports:
       required: true
       filename: dca_top_couplings.tsv
     - name: dca_heatmap
-      label: Residue-by-Residue DCA Coupling Heatmap (PNG)
+      label: Residue-by-Residue DCA Coupling Matrix & Domain Map (PNG)
       type: image.png
       cardinality: single
       required: true
       filename: dca_coupling_matrix.png
+    - name: dca_contact_map
+      label: DCA vs. Structure Contact Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: dca_contact_map.png
     - name: dca_hubs
       label: Per-Residue Coupling Hub Scores (TSV)
       type: table.tsv
@@ -79,9 +90,22 @@ parameters:
   - name: colormap
     label: Heatmap Color Scale
     type: enum
-    default: "inferno"
-    options: ["inferno", "viridis", "magma", "plasma"]
+    default: "viridis"
+    options: ["viridis", "inferno", "magma", "plasma"]
     help: Perceptually uniform Matplotlib colormap used for the L x L residue coupling intensity matrix.
+  - name: pdb_contact_cutoff
+    label: PDB Contact Distance Cutoff (Angstrom)
+    type: number
+    default: 8.0
+    min: 3.5
+    max: 20.0
+    help: Maximum inter-residue distance in Angstroms to count a residue pair as a native 3D contact in the reference structure (8.0 A is standard for heavy-atom contacts; 12-16 A is common for C-alpha contacts).
+  - name: contact_distance_type
+    label: PDB Distance Atom Mode
+    type: enum
+    default: "heavy_atom"
+    options: ["heavy_atom", "c_alpha"]
+    help: Measure inter-residue distance as the minimum heavy-atom distance or C-alpha to C-alpha distance when a reference 3D structure is connected.
 backends:
   local:
     env:
@@ -97,10 +121,13 @@ backends:
       - "{tool_dir}/analyze.py"
       - "--alignment"
       - "{inputs.alignment}"
+      - "--reference-structure={inputs.reference_structure}"
       - "--couplings-out"
       - "{outputs.dca_couplings}"
       - "--heatmap-out"
       - "{outputs.dca_heatmap}"
+      - "--contact-map-out"
+      - "{outputs.dca_contact_map}"
       - "--hubs-out"
       - "{outputs.dca_hubs}"
       - "--summary-out"
@@ -117,6 +144,10 @@ backends:
       - "{params.max_gap_fraction}"
       - "--colormap"
       - "{params.colormap}"
+      - "--pdb-cutoff"
+      - "{params.pdb_contact_cutoff}"
+      - "--distance-type"
+      - "{params.contact_distance_type}"
       - "--threads"
       - "{resources.cpu_cores}"
     requirements:

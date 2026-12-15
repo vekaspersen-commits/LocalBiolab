@@ -98,6 +98,29 @@ pub fn mnt_path_to_windows(path: &str) -> Option<String> {
 
 pub fn windows_path_to_mnt(raw: &str) -> Option<String> {
     let path = strip_wrapping_quotes(raw);
+    let normalized = path.replace('\\', "/");
+    if let Some(after_slashes) = normalized.strip_prefix("//") {
+        let lower = after_slashes.to_ascii_lowercase();
+        let after_host = if lower.starts_with("wsl.localhost/") {
+            Some(&after_slashes["wsl.localhost/".len()..])
+        } else if lower.starts_with("wsl$/") {
+            Some(&after_slashes["wsl$/".len()..])
+        } else {
+            None
+        };
+        if let Some(distro_and_rest) = after_host {
+            let mut parts = distro_and_rest.splitn(2, '/');
+            let distro = parts.next().unwrap_or("");
+            if !distro.is_empty() {
+                let clean_rest = parts.next().unwrap_or("").trim_start_matches('/');
+                return if clean_rest.is_empty() {
+                    Some("/".to_string())
+                } else {
+                    Some(format!("/{clean_rest}"))
+                };
+            }
+        }
+    }
     let bytes = path.as_bytes();
     if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
         return None;
@@ -249,7 +272,7 @@ pub fn pick_open_data_file(initial_dir: Option<&Path>) -> Option<PathBuf> {
             initial_dir,
             "",
             "",
-            "Bioinformatics & Data Files\0*.tsv;*.csv;*.fasta;*.fa;*.faa;*.fna;*.afa;*.aln;*.a3m;*.sto;*.stk;*.gb;*.gbk;*.pdb;*.cif;*.mmcif;*.pdbqt;*.sdf;*.mol2;*.hmm;*.json;*.png\0All Files (*.*)\0*.*\0\0",
+            "Bioinformatics & Data Files\0*.tsv;*.csv;*.fasta;*.fa;*.faa;*.fna;*.afa;*.aln;*.a3m;*.sto;*.stk;*.gb;*.gbk;*.fastq;*.fq;*.sam;*.bam;*.vcf;*.pdb;*.cif;*.mmcif;*.pdbqt;*.sdf;*.mol2;*.tar.gz;*.tgz;*.hmm;*.json;*.html;*.png\0All Files (*.*)\0*.*\0\0",
             "Select Data File",
         )
     }
@@ -637,6 +660,20 @@ mod tests {
         assert_eq!(
             windows_path_to_mnt("D:/data/seqs.fasta"),
             Some("/mnt/d/data/seqs.fasta".to_string())
+        );
+        assert_eq!(
+            windows_path_to_mnt(
+                r"\\wsl.localhost\Ubuntu\home\vekaspersen\Project_1\runs\x\trajectory_bundle.tar.gz"
+            ),
+            Some("/home/vekaspersen/Project_1/runs/x/trajectory_bundle.tar.gz".to_string())
+        );
+        assert_eq!(
+            windows_path_to_mnt(r#""\\wsl$\Ubuntu\home\alice\seqs.fasta""#),
+            Some("/home/alice/seqs.fasta".to_string())
+        );
+        assert_eq!(
+            windows_path_to_mnt(r"\\wsl.localhost\Ubuntu"),
+            Some("/".to_string())
         );
         assert_eq!(windows_path_to_mnt("/home/alice/data.tsv"), None);
         if !cfg!(target_os = "windows") {

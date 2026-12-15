@@ -4,7 +4,7 @@ name: Import Local File
 version: "1.0.0"
 category: data-input
 description:
-  summary: Imports an existing local data file (.tsv, .csv, FASTA, MSA, Stockholm, GenBank, PDB, mmCIF, SDF, MOL2, PDBQT, HMM, JSON, or PNG) directly onto the pipeline canvas.
+  summary: Imports an existing local data file (.tsv, .csv, FASTA, FASTQ, SAM/BAM, VCF, MSA, Stockholm, GenBank, PDB, mmCIF, SDF, MOL2, PDBQT, GROMACS .tar.gz bundles, HMM, JSON, HTML, or PNG) directly onto the pipeline canvas.
   when_to_use: Use when you already have sequences, alignments, structures, ligands, or tables (such as Shannon conservation or DCA scores) saved on disk and want to resume from them without re-running earlier steps.
   citation: "LocalBiolab Core I/O Utility"
   docs_url: "https://docs.python.org/3/library/pathlib.html"
@@ -13,13 +13,14 @@ ports:
   outputs:
     - name: imported_file
       label: Imported Data File
-      type: table.tsv
+      type: bio.any
       cardinality: single
       required: true
       filename: imported.out
       type_from_param:
         param: file_type
         map:
+          auto: bio.any
           table_tsv: table.tsv
           table_csv: table.csv
           protein_fasta: sequence.protein.fasta
@@ -33,12 +34,16 @@ ports:
           ligand_sdf: ligand.sdf
           ligand_mol2: ligand.mol2
           ligand_pdbqt: ligand.pdbqt
+          md_ligand_bundle: md.ligand_bundle
+          md_system_bundle: md.system_bundle
+          md_trajectory_bundle: md.trajectory_bundle
           profile_hmm: profile.hmm
           reads_fastq: reads.fastq
           reads_sam: reads.sam
           reads_bam: reads.bam
           variants_vcf: variants.vcf
           report_json: report.json
+          report_html: report.html
           image_png: image.png
     - name: import_summary
       label: Import Summary Report (JSON)
@@ -61,8 +66,9 @@ parameters:
   - name: file_type
     label: Detected / Output Data Type
     type: enum
-    default: "table_tsv"
+    default: "auto"
     options:
+      - "auto"
       - "table_tsv"
       - "table_csv"
       - "protein_fasta"
@@ -76,12 +82,16 @@ parameters:
       - "ligand_sdf"
       - "ligand_mol2"
       - "ligand_pdbqt"
+      - "md_ligand_bundle"
+      - "md_system_bundle"
+      - "md_trajectory_bundle"
       - "profile_hmm"
       - "reads_fastq"
       - "reads_sam"
       - "reads_bam"
       - "variants_vcf"
       - "report_json"
+      - "report_html"
       - "image_png"
     help: Controls the output pin's biological data type so it connects to matching downstream tools (updated automatically when Auto-Detect File Type is enabled).
 backends:

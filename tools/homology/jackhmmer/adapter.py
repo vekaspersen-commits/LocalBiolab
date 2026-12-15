@@ -205,7 +205,7 @@ def run(
     """Submit a jackhmmer search to EMBL-EBI, follow iteration jobs, and download outputs."""
     progress = context.get("progress")
     query_seq = inputs["query"].read_text(encoding="utf-8")
-    raw_db = str(params.get("database", "swissprot"))
+    raw_db = str(params.get("database", "uniprot"))
     db = _DB_ALIASES.get(raw_db, raw_db)
     target_iterations = int(params.get("iterations", 3))
     cutoff_mode = str(params.get("cutoff_mode", "evalue")).lower()

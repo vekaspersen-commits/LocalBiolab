@@ -67,9 +67,15 @@ parameters:
   - name: compute_device
     label: Compute Device
     type: enum
+    default: "gpu"
+    options: ["gpu", "auto", "cpu"]
+    help: "gpu runs on CUDA GPU; auto tries GPU and falls back to CPU if unavailable; cpu forces CPU execution."
+  - name: multi_record_mode
+    label: Multi-Sequence FASTA Mode
+    type: enum
     default: "auto"
-    options: ["auto", "gpu", "cpu"]
-    help: "auto uses CUDA GPU if available and falls back to CPU; cpu forces CPU execution (slower); gpu requires CUDA."
+    options: ["auto", "top_design", "multimer"]
+    help: "'auto' selects the single best candidate when wired from LigandMPNN/ProteinMPNN/AntiFold (instead of folding 8+ variants as one giant complex), while keeping multi-chain complexes intact."
 backends:
   local:
     env:
@@ -77,8 +83,6 @@ backends:
       platforms: ["linux-64"]
       dependencies:
         python: "3.11.*"
-        pyyaml: ">=6.0"
-        biopython: ">=1.84"
         pip: "*"
       pypi_dependencies:
         boltz: ">=2.0"
@@ -101,6 +105,7 @@ backends:
       - "--diffusion-samples={params.diffusion_samples}"
       - "--recycling-steps={params.recycling_steps}"
       - "--compute-device={params.compute_device}"
+      - "--multi-record-mode={params.multi_record_mode}"
       - "--threads={resources.cpu_cores}"
     requirements:
       cpu_cores:

@@ -4,8 +4,8 @@ name: Sequence Reformatter
 version: "1.0.0"
 category: sequence-qc
 description:
-  summary: Converts sequence and alignment files cleanly between FASTA, GenBank, Stockholm, and Clustal formats.
-  when_to_use: Use between tools when one tool outputs GenBank or Stockholm and the next tool expects FASTA or aligned FASTA.
+  summary: Converts sequence and alignment files cleanly between FASTA, FASTQ, GenBank, Stockholm, and Clustal formats.
+  when_to_use: Use between tools when one tool outputs FASTQ, GenBank, or Stockholm and the next tool expects FASTA or aligned FASTA.
   citation: "Cock et al., Bioinformatics 2009 (Biopython)"
   docs_url: "https://biopython.org/wiki/SeqIO"
 ports:
@@ -34,7 +34,7 @@ parameters:
     label: Input Format
     type: enum
     default: "fasta"
-    options: ["fasta", "genbank", "stockholm", "clustal"]
+    options: ["fasta", "fastq", "genbank", "stockholm", "clustal"]
     help: Format of the incoming file.
   - name: output_format
     label: Output Format & Type

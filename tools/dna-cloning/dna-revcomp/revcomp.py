@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import sys
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 _COMP_TABLE = str.maketrans(
     "ACGTURYKMSWBDHVNacgturykmswbdhvn",
@@ -152,18 +159,47 @@ def main() -> int:
 
     xs, ys = sliding_gc(first_seq, args.window)
     overall_gc = float(rows[0]["gc_pct"]) if rows else 0.0
-    fig, ax = plt.subplots(figsize=(9.5, 4.2), dpi=220)
-    ax.plot(xs, ys, color="#2563EB", linewidth=1.6, label=f"Windowed GC% (w={args.window} bp)")
-    ax.axhline(overall_gc, color="#10B981", linestyle="--", linewidth=1.2, label=f"Mean GC: {overall_gc:.1f}%")
+    plot_p = args.plot_out.resolve()
+    (plot_p.parent / "gc_profile.tsv").write_text(
+        "pos_bp\tgc_pct\n" + "\n".join(f"{x}\t{y:.3f}" for x, y in zip(xs, ys)) + "\n",
+        encoding="utf-8",
+    )
+
+    apply_publication_style(despine=True, grid_axis="y")
+    fig, ax = plt.subplots(figsize=(9.8, 4.4), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=True, grid_axis="y", ax=ax)
+    ax.plot(xs, ys, color="#2563EB", linewidth=1.7, label=f"Windowed GC% (w={args.window} bp)", zorder=4)
+    ax.axhline(overall_gc, color="#059669", linestyle="--", linewidth=1.3, label=f"Mean GC: {overall_gc:.1f}%", zorder=3)
     ax.set_ylim(0, 100)
-    ax.set_xlabel("Nucleotide Position (bp)", fontsize=10)
-    ax.set_ylabel("GC Content (%)", fontsize=10)
-    ax.set_title(f"GC% Profile: {first_id} ({len(first_seq)} bp | {args.operation})", fontsize=11, fontweight="bold")
-    ax.grid(True, linestyle="--", alpha=0.3)
-    ax.legend(loc="upper right", fontsize=8.5)
-    fig.tight_layout()
-    fig.savefig(args.plot_out, dpi=220, bbox_inches="tight")
-    plt.close(fig)
+    ax.set_xlabel("Nucleotide Position (bp)", fontsize=11.0, fontweight="bold")
+    ax.set_ylabel("GC Content (%)", fontsize=11.0, fontweight="bold")
+    ax.set_title(f"GC% Profile: {first_id} ({len(first_seq)} bp | {args.operation})", fontsize=11.5, fontweight="bold", pad=10)
+    ax.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.6)
+
+    gc_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Sliding-Window DNA GC% Profile."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+
+HERE = Path(__file__).resolve().parent
+rows = [ln.split("\\t") for ln in (HERE / "gc_profile.tsv").read_text(encoding="utf-8").splitlines()[1:] if ln.strip()]
+xs = [int(r[0]) for r in rows]; ys = [float(r[1]) for r in rows]
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+fig, ax = plt.subplots(figsize=(9.8, 4.4), dpi=300, facecolor="#FFFFFF")
+ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+ax.grid(axis="y", color="#E2E8F0", lw=0.65, zorder=0)
+ax.plot(xs, ys, color="#2563EB", lw=1.7, label="Windowed GC% (w={args.window} bp)")
+ax.axhline({overall_gc}, color="#059669", ls="--", lw=1.3, label="Mean GC: {overall_gc:.1f}%")
+ax.set_ylim(0, 100)
+ax.set_xlabel("Nucleotide Position (bp)", fontsize=11.0, fontweight="bold")
+ax.set_ylabel("GC Content (%)", fontsize=11.0, fontweight="bold")
+ax.set_title("GC% Profile: {first_id} ({len(first_seq)} bp | {args.operation})", fontsize=11.5, fontweight="bold")
+ax.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.6)
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=gc_script, close=True)
 
     print(f"dna-revcomp processed {len(records)} DNA sequence(s) ({args.operation}).")
     return 0

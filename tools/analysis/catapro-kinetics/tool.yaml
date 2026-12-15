@@ -1,0 +1,118 @@
+schema_version: "1.0"
+id: catapro-kinetics
+name: CataPro Enzyme Kinetics Predictor
+version: "1.0.0"
+category: analysis
+description:
+  summary: Predicts enzyme turnover number (kcat), Michaelis constant (Km), and catalytic efficiency (kcat/Km) directly from protein FASTA sequences and substrate SMILES/SDF using CataPro (ProtT5 + MolT5 deep learning).
+  when_to_use: Use before wet-lab enzyme assays or after sequence design (ProteinMPNN, LigandMPNN, ThermoMPNN) to rank enzyme variants and substrates by predicted kcat, Km, and catalytic efficiency.
+  citation: "Wang et al., Nature Communications 2025 (CataPro)"
+  docs_url: "https://github.com/zchwang/CataPro"
+ports:
+  inputs:
+    - name: protein_fasta
+      label: Enzyme Sequence(s) (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+    - name: ligand_file
+      label: Optional Substrate Ligand (SDF / MOL2)
+      type: ligand.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: kinetics_table
+      label: Predicted kcat / Km Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: catapro_kinetics.tsv
+    - name: kinetics_plot
+      label: Predicted Kinetics Chart (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: catapro_kinetics.png
+    - name: summary_report
+      label: Kinetics Prediction Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: catapro_summary.json
+parameters:
+  - name: substrate_smiles
+    label: Substrate SMILES (used if no Ligand File wired)
+    type: string
+    default: ""
+    help: SMILES string of the target substrate (for example, CC(=O)Nc1ccc(O)cc1 or CO for methanol). Ignored if a valid SDF/MOL2 ligand is connected.
+  - name: substrate_name
+    label: Substrate Label
+    type: string
+    default: ""
+    help: Optional human-readable substrate name shown in the output table and chart.
+  - name: sequence_type
+    label: Sequence Type Flag
+    type: enum
+    default: "wild"
+    options: ["wild", "mutant"]
+    help: Input enzyme classification passed to CataPro ('wild' or 'mutant').
+  - name: compute_device
+    label: Compute Device
+    type: enum
+    default: "gpu"
+    options: ["gpu", "auto", "cpu"]
+    help: "gpu uses CUDA GPU when supported and falls back to CPU if needed; auto probes automatically; cpu forces CPU execution."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        git: ">=2.40"
+        biopython: ">=1.84"
+        rdkit: ">=2023.9"
+        numpy: ">=1.26,<2"
+        pandas: ">=2.1"
+        matplotlib: ">=3.8"
+        pip: "*"
+      pypi_dependencies:
+        torch: ">=2.1"
+        transformers: ">=4.38,<5"
+        sentencepiece: ">=0.1.99"
+        protobuf: ">=4.25"
+        huggingface_hub: ">=0.22"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/predict_kinetics.py"
+      - "--fasta"
+      - "{inputs.protein_fasta}"
+      - "--ligand={inputs.ligand_file}"
+      - "--table-out"
+      - "{outputs.kinetics_table}"
+      - "--plot-out"
+      - "{outputs.kinetics_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--smiles={params.substrate_smiles}"
+      - "--substrate-name={params.substrate_name}"
+      - "--seq-type={params.sequence_type}"
+      - "--compute-device={params.compute_device}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 8.0
+        recommended: 16.0
+      gpu:
+        mode: optional
+        vram_gb: 8.0
+      env_size_mb: 3400
+      db_size_gb: 6.5
+license: MIT
+upstream_constraints: First run clones github.com/zchwang/CataPro and downloads ProtT5-XL (~4.8 GB), MolT5 (~1 GB), and CataPro model checkpoints into ~/.local/share/localbiolab/cache/catapro/.

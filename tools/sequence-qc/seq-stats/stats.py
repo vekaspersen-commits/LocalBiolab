@@ -8,8 +8,15 @@ import csv
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 _GAP_CHARS = frozenset("-. \t\r\n*")
 _NT_LETTERS = frozenset("ACGTUN")
@@ -566,101 +573,197 @@ def render_distribution_plot(
     bin_rows: list[dict[str, Any]],
     summary: dict[str, Any],
     plot_out: Path,
+    lengths: list[int] | None = None,
+    lower_bound: int = 0,
+    upper_bound: int = 0,
+    bin_width: int = 40,
 ) -> None:
-    """Render a 2-panel sequence length-share and composition PNG."""
+    """Render a 300-DPI % Frequency histogram of sequence lengths with mean & lower/upper bounds."""
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt  # noqa: E402
+    import numpy as np  # noqa: E402
 
-    labels = [r["range_label"] for r in bin_rows]
-    shares = [float(r["share_pct"]) for r in bin_rows]
-    counts = [int(r["sequence_count"]) for r in bin_rows]
-    notes = [r.get("note", "") for r in bin_rows]
-
-    colors = []
-    for n in notes:
-        if "contains reference" in n:
-            colors.append("#10B981")
-        elif "modal bin" in n:
-            colors.append("#3B82F6")
-        else:
-            colors.append("#64748B")
-
-    fig_w = min(15.5, max(12.2, 0.55 * len(labels) + 7.0))
-    fig, (ax_len, ax_comp) = plt.subplots(
-        1,
-        2,
-        figsize=(fig_w, 5.6),
-        dpi=220,
-        gridspec_kw={"width_ratios": [1.35, 1.0]},
-    )
-
-    x_pos = list(range(len(labels)))
-    bars = ax_len.bar(x_pos, shares, color=colors, edgecolor="none", width=0.66)
-    ax_len.set_xticks(x_pos)
-    rot = 32 if len(labels) >= 5 else 0
-    ha = "right" if rot > 0 else "center"
-    ax_len.set_xticklabels(labels, fontsize=8.5, rotation=rot, ha=ha)
-    max_share = max(shares) if shares else 10.0
-    ax_len.set_ylim(0, max(12.0, max_share * 1.24))
-    unit = summary["unit"]
-    ax_len.set_xlabel(f"Length Range ({unit})", fontsize=10)
-    ax_len.set_ylabel("Share of Sequences (%)", fontsize=10)
+    apply_publication_style(despine=False, grid_axis="both")
     ls = summary["length_stats"]
-    ax_len.set_title(
-        f"Length Distribution ({summary['total_sequences']} seqs | median {ls['median']:.0f} {unit})",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax_len.grid(axis="y", linestyle="--", alpha=0.3)
-    for bar, cnt, sh in zip(bars, counts, shares):
-        val_label = f"{sh:.1f}%\n({cnt})" if len(labels) <= 10 else f"{sh:.1f}%"
-        ax_len.text(
-            bar.get_x() + bar.get_width() / 2.0,
-            bar.get_height() + max_share * 0.015 + 0.35,
-            val_label,
-            va="bottom",
-            ha="center",
-            fontsize=8.0,
-            color="#1E293B",
-        )
+    unit = str(summary.get("unit", "aa"))
+    mean_val = float(ls["mean"])
+    lo_bound = int(lower_bound) if lower_bound > 0 else int(round(float(ls.get("p5", ls["min"]))))
+    hi_bound = int(upper_bound) if upper_bound > 0 else int(round(float(ls.get("p95", ls["max"]))))
+    if hi_bound < lo_bound:
+        lo_bound, hi_bound = hi_bound, lo_bound
+    summary["lower_bound"] = lo_bound
+    summary["upper_bound"] = hi_bound
 
-    aa_items = list((summary.get("_aa_counts") or {}).items())[:10]
-    aa_total = max(1, sum((summary.get("_aa_counts") or {}).values()))
-    if aa_items:
-        res_labels = [k for k, _ in aa_items]
-        res_pcts = [100.0 * v / aa_total for _, v in aa_items]
-        x_pos = list(range(len(res_labels)))
-        ax_comp.bar(x_pos, res_pcts, color="#0EA5E9", width=0.65)
-        ax_comp.set_xticks(x_pos)
-        ax_comp.set_xticklabels(res_labels, fontsize=9, fontweight="bold")
-        ax_comp.set_ylabel("Residue Frequency (%)", fontsize=10)
-    ax_comp.set_title("Top Residue Composition & QC Summary", fontsize=11, fontweight="bold")
-    ax_comp.grid(axis="y", linestyle="--", alpha=0.3)
+    # Reconstruct lengths from bin midpoints if caller invoked the 3-arg signature
+    if lengths is None:
+        lengths = []
+        for r in bin_rows:
+            cnt = int(r["sequence_count"])
+            lo_s, hi_s = r.get("min_len", ""), r.get("max_len", "")
+            mid = int(round(0.5 * (int(lo_s) + int(hi_s)))) if lo_s and hi_s else int(lo_s or hi_s or round(mean_val))
+            lengths.extend([mid] * cnt)
+    if not lengths:
+        lengths = [int(round(mean_val))]
+
+    arr = np.asarray(lengths, dtype=float)
+    weights = np.full(len(arr), 100.0 / max(1, len(arr)), dtype=float)
+
+    min_v = float(np.min(arr))
+    max_v = float(np.max(arr))
+    span = max_v - min_v
+    if span < 1.0:
+        half = max(10.0, 0.08 * max(1.0, min_v))
+        edges = np.linspace(max(0.0, min_v - half), max_v + half, 11)
+        x_lo, x_hi = max(0.0, min_v - half * 1.4), max_v + half * 1.4
+    else:
+        p1, p99 = float(np.percentile(arr, 1)), float(np.percentile(arr, 99))
+        view_min = min_v if (p1 - min_v) < 0.25 * span else max(0.0, p1)
+        view_max = max_v if (max_v - p99) < 0.25 * span else p99
+        step = float(bin_width) if bin_width > 0 else max(1.0, (view_max - view_min) / 28.0)
+        n_bins = max(10, min(42, int(round((view_max - view_min) / max(1.0, step)))))
+        edges = np.linspace(view_min, view_max, n_bins + 1)
+        x_lo = max(0.0, min(view_min, lo_bound) - 0.06 * (view_max - view_min))
+        x_hi = max(view_max, hi_bound) + 0.06 * (view_max - view_min)
+
+    fig, ax = plt.subplots(figsize=(10.2, 5.6), dpi=300, facecolor="#FFFFFF")
+    apply_publication_style(despine=False, grid_axis="both", ax=ax)
+    ax.grid(axis="both", color="#B0B0B0", linestyle="-", linewidth=0.7, alpha=0.75, zorder=0)
+
+    ax.hist(
+        arr,
+        bins=edges,
+        weights=weights,
+        color="#82CBEB",
+        edgecolor="#000000",
+        linewidth=0.95,
+        zorder=3,
+    )
+
+    ax.axvline(
+        mean_val,
+        color="#EE0000",
+        linestyle="--",
+        linewidth=2.0,
+        label=f"Average: {mean_val:.2f}",
+        zorder=4,
+    )
+    ax.axvline(
+        lo_bound,
+        color="#800080",
+        linestyle=":",
+        linewidth=1.9,
+        label=f"Lower Bound: {lo_bound}",
+        zorder=4,
+    )
+    ax.axvline(
+        hi_bound,
+        color="#800080",
+        linestyle=":",
+        linewidth=1.9,
+        label=f"Upper Bound: {hi_bound}",
+        zorder=4,
+    )
 
     ref_info = summary.get("reference")
-    qc_lines = [
-        f"Total seqs: {summary['total_sequences']}  (Unique: {summary['unique_sequences']})",
-        f"Range: {ls['min']}-{ls['max']} {unit}  (IQR: {ls['iqr']:.1f})",
-        f"Mean +/- SD: {ls['mean']:.1f} +/- {ls['std_dev']:.1f} {unit}",
-        f"Aligned: {'Yes' if summary['is_uniform_alignment'] else 'No'}  |  Gaps: {summary['gap_fraction_pct']:.2f}%",
-    ]
-    if ref_info:
-        qc_lines.append(f"Ref ({ref_info['id'][:18]}): {ref_info['length']} {unit}")
-    ax_comp.text(
-        0.97,
-        0.97,
-        "\n".join(qc_lines),
-        transform=ax_comp.transAxes,
-        va="top",
-        ha="right",
-        fontsize=8.3,
-        bbox={"boxstyle": "round,pad=0.45", "facecolor": "#F8FAFC", "edgecolor": "#CBD5E1", "alpha": 0.94},
+    if ref_info and ref_info.get("length") is not None:
+        ax.axvline(
+            float(ref_info["length"]),
+            color="#059669",
+            linestyle="-.",
+            linewidth=1.6,
+            label=f"Reference ({ref_info['id'][:14]}): {ref_info['length']} {unit}",
+            zorder=4,
+        )
+
+    ax.set_xlim(x_lo, x_hi)
+    ax.set_ylim(bottom=0.0)
+    ax.set_xlabel(f"Sequence Length ({unit})", fontsize=11.0, color="#0F172A")
+    ax.set_ylabel("% Frequency", fontsize=11.0, color="#0F172A")
+    ax.set_title("Histogram of Sequence Lengths", fontsize=12.5, fontweight="bold", color="#0F172A", pad=10)
+    ax.legend(
+        loc="upper right",
+        frameon=True,
+        facecolor="#FFFFFF",
+        edgecolor="#CCCCCC",
+        framealpha=0.92,
+        fontsize=9.2,
     )
 
-    fig.tight_layout()
-    fig.savefig(plot_out, dpi=220, bbox_inches="tight")
-    plt.close(fig)
+    script_code = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for the Histogram of Sequence Lengths (% Frequency).
+
+Generated by LocalBiolab. Requires only Python packages:
+    pip install matplotlib numpy
+
+Run inside this result folder:
+    python reproduce_{plot_out.stem}.py
+"""
+
+from pathlib import Path
+import matplotlib.pyplot as plt
+import numpy as np
+
+# 1. Load per-sequence lengths exported alongside this figure
+HERE = Path(__file__).resolve().parent
+LENGTHS_TSV = HERE / "sequence_lengths.tsv"
+
+lengths = []
+with LENGTHS_TSV.open("r", encoding="utf-8") as fh:
+    _ = fh.readline()  # skip header: sequence_id, length, raw_length
+    for line in fh:
+        cols = line.rstrip("\\n").split("\\t")
+        if len(cols) >= 2:
+            lengths.append(float(cols[1]))
+
+arr = np.asarray(lengths, dtype=float)
+weights = np.full(len(arr), 100.0 / max(1, len(arr)), dtype=float)
+mean_val = float(np.mean(arr))
+lower_bound = {lo_bound}
+upper_bound = {hi_bound}
+
+# 2. Configure publication figure style & vector-editable SVG settings
+plt.rcParams.update({{
+    "figure.dpi": 300,
+    "savefig.dpi": 300,
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+    "axes.linewidth": 1.0,
+    "xtick.direction": "out",
+    "ytick.direction": "out",
+    "svg.fonttype": "none",
+}})
+
+fig, ax = plt.subplots(figsize=(10.2, 5.6), dpi=300, facecolor="#FFFFFF")
+ax.set_axisbelow(True)
+ax.grid(axis="both", color="#B0B0B0", linestyle="-", linewidth=0.7, alpha=0.75, zorder=0)
+
+min_v, max_v = float(np.min(arr)), float(np.max(arr))
+span = max_v - min_v
+if span < 1.0:
+    half = max(10.0, 0.08 * max(1.0, min_v))
+    edges = np.linspace(max(0.0, min_v - half), max_v + half, 11)
+else:
+    n_bins = max(10, min(42, int(round(span / max(1.0, float({max(bin_width, 1)}))))))
+    edges = np.linspace(min_v, max_v, n_bins + 1)
+
+ax.hist(arr, bins=edges, weights=weights, color="#82CBEB", edgecolor="#000000", linewidth=0.95, zorder=3)
+ax.axvline(mean_val, color="#EE0000", linestyle="--", linewidth=2.0, label=f"Average: {{mean_val:.2f}}", zorder=4)
+ax.axvline(lower_bound, color="#800080", linestyle=":", linewidth=1.9, label=f"Lower Bound: {{lower_bound}}", zorder=4)
+ax.axvline(upper_bound, color="#800080", linestyle=":", linewidth=1.9, label=f"Upper Bound: {{upper_bound}}", zorder=4)
+
+ax.set_ylim(bottom=0.0)
+ax.set_xlabel("Sequence Length ({unit})", fontsize=11.0)
+ax.set_ylabel("% Frequency", fontsize=11.0)
+ax.set_title("Histogram of Sequence Lengths", fontsize=12.5, fontweight="bold", pad=10)
+ax.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", edgecolor="#CCCCCC", framealpha=0.92, fontsize=9.2)
+
+fig.savefig(HERE / {plot_out.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_out.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+print(f"Saved {{HERE / {plot_out.name!r}}} and {{HERE / {plot_out.with_suffix('.svg').name!r}}}")
+'''
+    save_publication_figure(fig, plot_out, script_code=script_code, close=True)
 
 
 def main() -> int:
@@ -675,6 +778,8 @@ def main() -> int:
     parser.add_argument("--custom-ranges", default="")
     parser.add_argument("--strip-gaps", default="true")
     parser.add_argument("--unit", choices=["auto", "aa", "nt"], default="auto")
+    parser.add_argument("--lower-bound", type=int, default=0)
+    parser.add_argument("--upper-bound", type=int, default=0)
     args = parser.parse_args()
 
     raw_text = args.input_path.read_text(encoding="utf-8", errors="replace")
@@ -732,7 +837,22 @@ def main() -> int:
         writer.writeheader()
         writer.writerows(stat_rows)
 
-    render_distribution_plot(bin_rows, summary, args.plot_out)
+    seq_len_tsv = args.plot_out.resolve().parent / "sequence_lengths.tsv"
+    with seq_len_tsv.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(["sequence_id", "length", "raw_length"])
+        for (sid, raw_s), p_len in zip(records, lengths):
+            writer.writerow([sid, p_len, len(raw_s)])
+
+    render_distribution_plot(
+        bin_rows,
+        summary,
+        args.plot_out,
+        lengths=lengths,
+        lower_bound=args.lower_bound,
+        upper_bound=args.upper_bound,
+        bin_width=args.bin_width,
+    )
 
     clean_summary = {k: v for k, v in summary.items() if not k.startswith("_")}
     args.summary_out.write_text(json.dumps(clean_summary, indent=2) + "\n", encoding="utf-8")

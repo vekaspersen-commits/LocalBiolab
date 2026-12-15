@@ -50,6 +50,7 @@ backends:
         python: "3.11.*"
         abnumber: ">=0.4"
         biopython: ">=1.84"
+        hmmer: ">=3.3"
     command:
       - "python"
       - "{tool_dir}/annotate_cdr.py"

@@ -79,9 +79,9 @@ parameters:
   - name: compute_device
     label: Compute Device
     type: enum
-    default: "auto"
-    options: ["auto", "gpu", "cpu"]
-    help: "auto uses CUDA GPU when available and falls back to CPU if needed; cpu forces CPU execution (slower); gpu requires CUDA."
+    default: "gpu"
+    options: ["gpu", "auto", "cpu"]
+    help: "gpu runs on CUDA GPU; auto tries GPU and falls back to CPU if needed; cpu forces CPU execution (slower)."
 backends:
   local:
     env:

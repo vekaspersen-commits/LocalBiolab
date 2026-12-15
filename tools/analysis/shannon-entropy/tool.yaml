@@ -1,18 +1,18 @@
 schema_version: "1.0"
 id: shannon-entropy
-name: Shannon Entropy & Conservation
-version: "1.0.0"
+name: Shannon Conservation & Sequence Logo
+version: "1.1.0"
 category: analysis
 description:
-  summary: Computes sequence-weighted per-residue Shannon entropy (bits) and gap-adjusted conservation scores, generating both a ranked TSV table and a high-DPI sequence conservation plot.
-  when_to_use: Use after trimAl (especially with Trim to Reference enabled) to pinpoint evolutionarily conserved catalytic and structural positions.
-  citation: "Shannon, Bell Syst. Tech. J. 1948; Valdar, Proteins 2002"
+  summary: Computes sequence-weighted per-residue Shannon entropy (bits), conservation scores, majority consensus sequence (FASTA), and information-content conservation sequence logos from a protein or DNA multiple sequence alignment.
+  when_to_use: Use after trimAl or MUSCLE/MAFFT alignment to pinpoint conserved catalytic positions, render publication-quality Shannon entropy & sequence logo plots, and extract a consensus sequence.
+  citation: "Shannon, Bell Syst. Tech. J. 1948; Schneider & Stephens, NAR 1990 (Sequence Logos); Valdar 2002"
   docs_url: "https://en.wikipedia.org/wiki/Sequence_conservation"
 ports:
   inputs:
     - name: alignment
-      label: Trimmed Multiple Sequence Alignment (FASTA)
-      type: alignment.msa.fasta
+      label: Multiple Sequence Alignment (FASTA / Stockholm / Clustal)
+      type: alignment.any
       cardinality: multi
       required: true
   outputs:
@@ -28,13 +28,36 @@ ports:
       cardinality: single
       required: true
       filename: shannon_entropy.png
+    - name: consensus_fasta
+      label: Consensus Sequence (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: consensus_sequence.fasta
+      type_from_param:
+        param: sequence_type
+        map:
+          protein: sequence.protein.fasta
+          dna: sequence.dna.fasta
+    - name: logo_plot
+      label: MSA Sequence Logo Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: msa_consensus_logo.png
     - name: summary_report
-      label: Conservation Summary Report (JSON)
+      label: Conservation & Consensus Summary (JSON)
       type: report.json
       cardinality: single
       required: true
       filename: entropy_summary.json
 parameters:
+  - name: sequence_type
+    label: Sequence Type (Consensus Output Port)
+    type: enum
+    default: "protein"
+    options: ["protein", "dna"]
+    help: Select whether the aligned sequences represent proteins or DNA/RNA so downstream consensus ports match cleanly.
   - name: reweight_threshold
     label: Sequence Reweighting Identity
     type: number
@@ -56,6 +79,33 @@ parameters:
     min: 0.05
     max: 0.99
     help: Columns exceeding this weighted gap fraction are classified as Gappy.
+  - name: color_scheme
+    label: Entropy Bar Color Scheme
+    type: enum
+    default: "sequence_regions"
+    options: ["sequence_regions", "conservation_threshold"]
+    help: "Color entropy bars by sequence regions (purple -> blue -> green -> lime, matching domain progression) or by conservation score cutoff."
+  - name: consensus_threshold
+    label: Consensus Majority Threshold
+    type: number
+    default: 0.5
+    min: 0.2
+    max: 1.0
+    help: Minimum non-gap frequency required to call a consensus residue/base (otherwise emits X or N).
+  - name: logo_window_start
+    label: Logo Start Column
+    type: integer
+    default: 1
+    min: 1
+    max: 10000
+    help: First 1-based alignment column drawn in the MSA sequence logo plot.
+  - name: logo_window_len
+    label: Logo Window Width (columns)
+    type: integer
+    default: 60
+    min: 10
+    max: 150
+    help: Number of columns shown across the sequence logo figure.
 backends:
   local:
     env:
@@ -74,25 +124,34 @@ backends:
       - "{outputs.conservation_table}"
       - "--plot-out"
       - "{outputs.entropy_plot}"
+      - "--consensus-out"
+      - "{outputs.consensus_fasta}"
+      - "--logo-out"
+      - "{outputs.logo_plot}"
       - "--summary-out"
       - "{outputs.summary_report}"
+      - "--seq-type={params.sequence_type}"
       - "--reweight-threshold"
       - "{params.reweight_threshold}"
       - "--conserved-cutoff"
       - "{params.conserved_cutoff}"
       - "--max-gap"
       - "{params.max_gap_warning}"
+      - "--color-scheme={params.color_scheme}"
+      - "--consensus-threshold={params.consensus_threshold}"
+      - "--logo-window-start={params.logo_window_start}"
+      - "--logo-window-len={params.logo_window_len}"
     requirements:
       cpu_cores:
         min: 1
-        recommended: 2
+        recommended: 1
         supports_multithreading: false
       ram_gb:
         min: 0.5
-        recommended: 2.0
+        recommended: 1.5
       gpu:
         mode: none
         vram_gb: 0
-      env_size_mb: 240
+      env_size_mb: 180
       db_size_gb: 0
 license: MIT

@@ -18,9 +18,9 @@ use serde_json::Value;
 use crate::api::{ApiClient, ApiSidecar};
 use crate::dialogs;
 use crate::graph::{
-    auto_layout_snarl, default_parameters, duplicate_node, graph_signature, load_preset_into_snarl,
-    max_node_id_suffix, next_unique_node_id, recommended_cores, snarl_to_preset, BioNode,
-    BioViewer, CRISP_SCALE, NODE_CONTENT_WIDTH,
+    auto_layout_snarl, blank_new_node_parameters, duplicate_node, graph_signature,
+    load_preset_into_snarl, max_node_id_suffix, next_unique_node_id, recommended_cores,
+    snarl_to_preset, BioNode, BioViewer, CRISP_SCALE, NODE_CONTENT_WIDTH,
 };
 use crate::icons::{self, PinLegendShape};
 use crate::models::{
@@ -46,7 +46,7 @@ enum BottomTab {
     Output,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppTab {
     Workbench,
     Results,
@@ -64,6 +64,10 @@ enum ResultViewMode {
 enum ResultViewerKind {
     Structure,
     Alignment,
+    GenBank,
+    Sam,
+    Fastq,
+    Html,
     Image,
     Table,
     Json,
@@ -91,6 +95,14 @@ fn classify_result_file(name: &str) -> ResultViewerKind {
         || lower.ends_with(".aln")
     {
         ResultViewerKind::Alignment
+    } else if lower.ends_with(".gbk") || lower.ends_with(".gb") || lower.ends_with(".genbank") {
+        ResultViewerKind::GenBank
+    } else if lower.ends_with(".sam") {
+        ResultViewerKind::Sam
+    } else if lower.ends_with(".fastq") || lower.ends_with(".fq") {
+        ResultViewerKind::Fastq
+    } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+        ResultViewerKind::Html
     } else if lower.ends_with(".tsv") || lower.ends_with(".tab") || lower.ends_with(".csv") {
         ResultViewerKind::Table
     } else if lower.ends_with(".json") {
@@ -146,6 +158,8 @@ enum WorkerEvent {
         alignment: Option<AlignmentData>,
         image_rgba: Option<(usize, usize, Vec<u8>)>,
         conservation: Option<Vec<viewers::ConservationRow>>,
+        companion_plot_script: Option<(String, String)>,
+        companion_svg_rel: Option<String>,
         viewer_error: Option<String>,
     },
     OutputFileSaved(PathBuf),
@@ -166,6 +180,18 @@ enum WorkerEvent {
     },
     ScriptExported(PathBuf),
     Error(String),
+}
+
+fn draw_running_dot(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let center = rect.center();
+        let outer_r = (size * 0.44).max(3.5);
+        let inner_r = (size * 0.25).max(2.2);
+        let halo = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 64);
+        ui.painter().circle_filled(center, outer_r, halo);
+        ui.painter().circle_filled(center, inner_r, color);
+    }
 }
 
 fn has_docking_box_params(manifest: &ToolManifest) -> bool {
@@ -252,6 +278,8 @@ pub struct LocalBiolabApp {
     bulk_install_search: String,
     bulk_install_progress: Option<(usize, usize, String)>,
     is_running: bool,
+    stop_requested: bool,
+    stop_sent_job_id: Option<String>,
     confirm_delete_pipeline: bool,
 
     show_bottom_panel: bool,
@@ -280,6 +308,8 @@ pub struct LocalBiolabApp {
     image_preview: Option<(usize, usize, egui::TextureHandle)>,
     image_zoom: f32,
     conservation_preview: Option<Vec<viewers::ConservationRow>>,
+    companion_plot_script: Option<(String, String)>,
+    companion_svg_rel: Option<String>,
     viewer_error: Option<String>,
     result_view_mode: ResultViewMode,
     structure_view: StructureViewState,
@@ -398,7 +428,7 @@ fn configure_visuals(ctx: &egui::Context, pal: Palette) {
 
 fn build_snarl_style(pal: Palette) -> SnarlStyle {
     SnarlStyle {
-        node_layout: Some(NodeLayout::sandwich().with_min_pin_row_height(22.0)),
+        node_layout: Some(NodeLayout::sandwich().with_min_pin_row_height(24.0)),
         pin_placement: Some(PinPlacement::Edge),
         collapsible: Some(false),
         header_drag_space: Some(Vec2::ZERO),
@@ -419,7 +449,7 @@ fn build_snarl_style(pal: Palette) -> SnarlStyle {
             stroke: Stroke::NONE,
             shadow: egui::Shadow::NONE,
         }),
-        pin_size: Some(7.5),
+        pin_size: Some(10.0),
         pin_stroke: Some(Stroke::new(1.5_f32, pal.bg_surface)),
         wire_width: Some(0.0),
         wire_style: Some(WireStyle::Bezier5),
@@ -559,14 +589,22 @@ fn draw_param_control(
                         browse_clicked = true;
                     }
                 });
-            } else if ui
-                .add(
-                    egui::TextEdit::singleline(&mut s)
-                        .desired_width((safe_w - 6.0).max(96.0)),
-                )
-                .changed()
-            {
-                *entry = Value::String(s);
+            } else {
+                let hint = param
+                    .default
+                    .as_str()
+                    .map(|d| d.trim())
+                    .filter(|d| !d.is_empty())
+                    .map(|d| format!("e.g. {d}"))
+                    .unwrap_or_default();
+                let mut te =
+                    egui::TextEdit::singleline(&mut s).desired_width((safe_w - 6.0).max(96.0));
+                if !hint.is_empty() {
+                    te = te.hint_text(hint);
+                }
+                if ui.add(te).changed() {
+                    *entry = Value::String(s);
+                }
             }
         }
     }
@@ -605,6 +643,10 @@ fn file_kind_badge(filename: &str) -> (&'static str, Color32) {
     match classify_result_file(filename) {
         ResultViewerKind::Structure => ("3D", Color32::from_rgb(0xF5, 0x9E, 0x0B)),
         ResultViewerKind::Alignment => ("SEQ", Color32::from_rgb(0x14, 0xB8, 0xA6)),
+        ResultViewerKind::GenBank => ("GBK", Color32::from_rgb(0x10, 0xB9, 0x81)),
+        ResultViewerKind::Sam => ("SAM", Color32::from_rgb(0x06, 0xB6, 0xD4)),
+        ResultViewerKind::Fastq => ("FQ", Color32::from_rgb(0x38, 0xBD, 0xF8)),
+        ResultViewerKind::Html => ("HTML", Color32::from_rgb(0xEC, 0x48, 0x99)),
         ResultViewerKind::Image => ("IMG", Color32::from_rgb(0x10, 0xB9, 0x81)),
         ResultViewerKind::Table => {
             if filename.to_ascii_lowercase().ends_with(".csv") {
@@ -694,6 +736,8 @@ impl LocalBiolabApp {
             bulk_install_search: String::new(),
             bulk_install_progress: None,
             is_running: false,
+            stop_requested: false,
+            stop_sent_job_id: None,
             confirm_delete_pipeline: false,
             show_bottom_panel: false,
             bottom_tab: BottomTab::Script,
@@ -721,6 +765,8 @@ impl LocalBiolabApp {
             image_preview: None,
             image_zoom: 0.0,
             conservation_preview: None,
+            companion_plot_script: None,
+            companion_svg_rel: None,
             viewer_error: None,
             result_view_mode: ResultViewMode::Formatted,
             structure_view: StructureViewState::default(),
@@ -987,18 +1033,58 @@ impl LocalBiolabApp {
         self.alignment_preview = None;
         self.image_preview = None;
         self.conservation_preview = None;
+        self.companion_plot_script = None;
+        self.companion_svg_rel = None;
         self.viewer_error = None;
         self.loading_preview = true;
-        let size_hint = self
+        let run_files = self
             .run_history
             .iter()
             .find(|r| r.run_id == run_id)
-            .and_then(|r| r.files.iter().find(|f| f.rel_path == rel_path))
+            .map(|r| &r.files);
+        let size_hint = run_files
+            .and_then(|files| files.iter().find(|f| f.rel_path == rel_path))
             .map(|f| f.size_bytes)
             .unwrap_or(0);
+        let viewer_kind = classify_result_file(&rel_path);
+        let (script_rel, companion_svg_rel) = if viewer_kind == ResultViewerKind::Image {
+            let rel_path_obj = std::path::Path::new(&rel_path);
+            let stem = rel_path_obj
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let parent_dir = rel_path_obj
+                .parent()
+                .and_then(|p| p.to_str())
+                .filter(|s| !s.is_empty());
+            let join_rel = |name: &str| -> String {
+                match parent_dir {
+                    Some(dir) => format!("{dir}/{name}"),
+                    None => name.to_string(),
+                }
+            };
+            let script_cand = (!stem.is_empty()).then(|| join_rel(&format!("reproduce_{stem}.py")));
+            let svg_cand = (!stem.is_empty()).then(|| join_rel(&format!("{stem}.svg")));
+            let srel = run_files.and_then(|files| {
+                let c = script_cand.as_deref()?;
+                files
+                    .iter()
+                    .find(|f| f.rel_path == c)
+                    .map(|f| f.rel_path.clone())
+            });
+            let svgrel = run_files.and_then(|files| {
+                let c = svg_cand.as_deref()?;
+                files
+                    .iter()
+                    .find(|f| f.rel_path == c)
+                    .map(|f| f.rel_path.clone())
+            });
+            (srel, svgrel)
+        } else {
+            (None, None)
+        };
         let client = self.client.clone();
         let tx = self.tx.clone();
-        let viewer_kind = classify_result_file(&rel_path);
         thread::spawn(move || {
             if viewer_kind == ResultViewerKind::Image {
                 let filename = std::path::Path::new(&rel_path)
@@ -1012,6 +1098,17 @@ impl LocalBiolabApp {
                     Ok((w, h, rgba)) => image_rgba = Some((w, h, rgba)),
                     Err(err) => viewer_error = Some(err),
                 }
+                let companion_plot_script = script_rel.and_then(|srel| {
+                    let sname = std::path::Path::new(&srel)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("reproduce_plot.py")
+                        .to_string();
+                    client
+                        .get_run_file(&run_id, &srel, 131_072)
+                        .ok()
+                        .map(|rf| (sname, rf.content))
+                });
                 let _ = tx.send(WorkerEvent::FilePreviewLoaded {
                     request_id: req_id,
                     preview: RunFilePreview {
@@ -1026,13 +1123,21 @@ impl LocalBiolabApp {
                     alignment: None,
                     image_rgba,
                     conservation: None,
+                    companion_plot_script,
+                    companion_svg_rel,
                     viewer_error,
                 });
                 ctx.request_repaint();
                 return;
             }
 
-            let max_bytes = if viewer_kind == ResultViewerKind::Table {
+            let max_bytes = if matches!(
+                viewer_kind,
+                ResultViewerKind::Table
+                    | ResultViewerKind::GenBank
+                    | ResultViewerKind::Sam
+                    | ResultViewerKind::Fastq
+            ) {
                 524_288
             } else {
                 131_072
@@ -1059,7 +1164,13 @@ impl LocalBiolabApp {
                         ResultViewerKind::Table => {
                             conservation = viewers::parse_conservation_tsv(&preview.content);
                         }
-                        ResultViewerKind::Image | ResultViewerKind::Json | ResultViewerKind::RawOnly => {}
+                        ResultViewerKind::Image
+                        | ResultViewerKind::GenBank
+                        | ResultViewerKind::Sam
+                        | ResultViewerKind::Fastq
+                        | ResultViewerKind::Html
+                        | ResultViewerKind::Json
+                        | ResultViewerKind::RawOnly => {}
                     }
                     WorkerEvent::FilePreviewLoaded {
                         request_id: req_id,
@@ -1068,6 +1179,8 @@ impl LocalBiolabApp {
                         alignment,
                         image_rgba: None,
                         conservation,
+                        companion_plot_script: None,
+                        companion_svg_rel: None,
                         viewer_error,
                     }
                 }
@@ -1493,7 +1606,7 @@ impl LocalBiolabApp {
                 mode,
                 cpu_cores,
                 pause_after: false,
-                parameters: default_parameters(tool),
+                parameters: blank_new_node_parameters(tool),
                 static_inputs: Default::default(),
                 run_status: None,
             },
@@ -1744,10 +1857,19 @@ impl LocalBiolabApp {
                             "Pipeline paused. Inspect intermediate outputs in Results, edit queued downstream nodes if needed, then click Resume.".to_string(),
                         ));
                     }
+                    if self.stop_requested
+                        && self.is_running
+                        && matches!(status.state.as_str(), "running" | "paused")
+                        && self.stop_sent_job_id.as_deref() != Some(status.job_id.as_str())
+                    {
+                        self.spawn_cancel_job(status.job_id.clone(), ctx.clone());
+                    }
                     self.run_status = Some(status);
                 }
                 WorkerEvent::RunFinished(manifest) => {
                     self.is_running = false;
+                    self.stop_requested = false;
+                    self.stop_sent_job_id = None;
                     let step_count = manifest.execution_order.len();
                     let dry = manifest.dry_run;
                     for (_, node_info) in self.snarl.nodes_ids_data_mut() {
@@ -1771,6 +1893,8 @@ impl LocalBiolabApp {
                 }
                 WorkerEvent::RunCancelled(opt_manifest) => {
                     self.is_running = false;
+                    self.stop_requested = false;
+                    self.stop_sent_job_id = None;
                     for (_, node_info) in self.snarl.nodes_ids_data_mut() {
                         let node = &mut node_info.value;
                         if matches!(node.run_status.as_deref(), Some("Queued") | Some("Running...")) {
@@ -1831,6 +1955,8 @@ impl LocalBiolabApp {
                     alignment,
                     image_rgba,
                     conservation,
+                    companion_plot_script,
+                    companion_svg_rel,
                     viewer_error,
                 } => {
                     if request_id != self.preview_request_id {
@@ -1847,6 +1973,8 @@ impl LocalBiolabApp {
                         (w, h, tex)
                     });
                     self.conservation_preview = conservation;
+                    self.companion_plot_script = companion_plot_script;
+                    self.companion_svg_rel = companion_svg_rel;
                     self.image_zoom = 0.0;
                     self.alignment_view.layout_mode = viewers::SequenceLayoutMode::Auto;
                     self.alignment_view.search_query.clear();
@@ -1908,6 +2036,8 @@ impl LocalBiolabApp {
                     self.busy_tool_id = None;
                     if !self.is_paused() {
                         self.is_running = false;
+                        self.stop_requested = false;
+                        self.stop_sent_job_id = None;
                     }
                     self.loading_preview = false;
                     self.banner = Some((true, err));
@@ -1936,16 +2066,29 @@ impl LocalBiolabApp {
             )
             .show(ctx, |ui| {
                 const TOPBAR_ROW_H: f32 = 30.0;
+                const TOPBAR_CTRL_H: f32 = 28.0;
                 let row_w = if ui.available_width().is_finite() {
                     ui.available_width().max(240.0)
                 } else {
                     1100.0
                 };
+                let single_row = row_w >= 1120.0;
+                let right_cluster_w = if self.is_running {
+                    if self.is_paused() {
+                        420.0_f32
+                    } else {
+                        360.0_f32
+                    }
+                } else {
+                    455.0_f32
+                };
+
                 ui.allocate_ui_with_layout(
                     vec2(row_w, TOPBAR_ROW_H),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.style_mut().spacing.interact_size.y = 26.0;
+                        ui.style_mut().spacing.interact_size.y = TOPBAR_CTRL_H;
+                        ui.spacing_mut().button_padding = vec2(10.0, 4.0);
                         icons::draw_brand_mark(ui, 18.0, pal.accent);
                         ui.label(
                             RichText::new("LocalBiolab")
@@ -1962,7 +2105,8 @@ impl LocalBiolabApp {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
-                                    ui.style_mut().spacing.interact_size.y = 22.0;
+                                    ui.spacing_mut().button_padding = vec2(9.0, 2.0);
+                                    ui.style_mut().spacing.interact_size.y = TOPBAR_CTRL_H - 4.0;
                                     for (tab, label) in [
                                         (AppTab::Workbench, "Workbench"),
                                         (AppTab::Results, "Results"),
@@ -1987,7 +2131,7 @@ impl LocalBiolabApp {
                                             Stroke::NONE
                                         })
                                         .corner_radius(4)
-                                        .min_size(vec2(0.0, 22.0));
+                                        .min_size(vec2(0.0, TOPBAR_CTRL_H - 4.0));
                                         if ui.add(btn).clicked() {
                                             self.active_tab = tab;
                                             if tab != AppTab::Settings {
@@ -2010,10 +2154,18 @@ impl LocalBiolabApp {
                             self.pipeline_meta.name.as_str()
                         };
 
+                        let selected_display = if current_label.chars().count() > 35 {
+                            let prefix: String = current_label.chars().take(32).collect();
+                            format!("{}...", prefix.trim_end())
+                        } else {
+                            current_label.to_string()
+                        };
+
                         let mut next_action: Option<i64> = None;
                         egui::ComboBox::from_id_salt("pipeline_selector")
-                            .width(215.0)
-                            .selected_text(current_label)
+                            .width(275.0)
+                            .truncate()
+                            .selected_text(selected_display)
                             .show_ui(ui, |ui| {
                                 if ui.button("+ Create new pipeline").clicked() {
                                     next_action = Some(-1);
@@ -2043,7 +2195,6 @@ impl LocalBiolabApp {
                         }
 
                         if let Some(hw) = &self.hardware {
-                            ui.add_space(4.0);
                             let ram_kind = if hw.is_wsl2 { "WSL2 RAM" } else { "RAM" };
                             let compact = if hw.gpu_name.is_some() {
                                 format!(
@@ -2053,268 +2204,313 @@ impl LocalBiolabApp {
                             } else {
                                 format!("{}c | {:.1} GB {}", hw.cpu_cores, hw.ram_gb, ram_kind)
                             };
-                            let mut tip = format!(
-                                "OS: {}\nCPU cores: {}\nRAM: {:.1} GB {}",
-                                hw.os_name, hw.cpu_cores, hw.ram_gb, ram_kind
-                            );
-                            if let Some(gpu) = &hw.gpu_name {
-                                tip.push_str(&format!("\nGPU: {} ({:.1} GB VRAM)", gpu, hw.gpu_vram_gb));
+                            let est_hw_w = (compact.chars().count() as f32) * 7.4 + 24.0;
+                            let reserve_w = if single_row { right_cluster_w } else { 8.0 };
+                            if ui.available_width() > reserve_w + est_hw_w {
+                                ui.add_space(4.0);
+                                let mut tip = format!(
+                                    "OS: {}\nCPU cores: {}\nRAM: {:.1} GB {}",
+                                    hw.os_name, hw.cpu_cores, hw.ram_gb, ram_kind
+                                );
+                                if let Some(gpu) = &hw.gpu_name {
+                                    tip.push_str(&format!(
+                                        "\nGPU: {} ({:.1} GB VRAM)",
+                                        gpu, hw.gpu_vram_gb
+                                    ));
+                                }
+                                if let Some(note) = &hw.ram_note {
+                                    tip.push_str(&format!("\n\n{note}"));
+                                }
+                                ui.label(RichText::new(compact).size(12.0).color(pal.ink_secondary))
+                                    .on_hover_text(tip);
                             }
-                            if let Some(note) = &hw.ram_note {
-                                tip.push_str(&format!("\n\n{note}"));
-                            }
-                            ui.label(RichText::new(compact).size(12.0).color(pal.ink_secondary))
-                                .on_hover_text(tip);
                         }
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let script_btn =
-                                egui::Button::new("Script & output").selected(self.show_bottom_panel);
-                            if ui.add(script_btn).clicked() {
-                                self.show_bottom_panel = !self.show_bottom_panel;
-                                self.active_tab = AppTab::Workbench;
-                            }
-
-                            if self.is_running {
-                                let is_paused = self.is_paused();
-                                let pause_pending = self
-                                    .run_status
-                                    .as_ref()
-                                    .map(|s| s.pause_requested)
-                                    .unwrap_or(false);
-
-                                if is_paused {
-                                    if ui
-                                        .button(RichText::new("Stop").color(pal.error))
-                                        .on_hover_text("Cancel remaining queued steps cleanly after the active step")
-                                        .clicked()
-                                    {
-                                        self.trigger_cancel(ctx.clone());
-                                    }
-
-                                    if ui
-                                        .button("Inspect Results")
-                                        .on_hover_text("Open intermediate files generated up to this pause point")
-                                        .clicked()
-                                    {
-                                        if let Some(rid) = self
-                                            .run_status
-                                            .as_ref()
-                                            .and_then(|s| s.run_id.clone())
-                                        {
-                                            self.selected_run_id = Some(rid);
-                                        }
-                                        self.active_tab = AppTab::Results;
-                                        self.spawn_refresh_history(ctx.clone());
-                                    }
-
-                                    let resume_resp = egui::Frame::new()
-                                        .fill(pal.accent)
-                                        .corner_radius(6)
-                                        .inner_margin(Margin::symmetric(12, 4))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.set_height(18.0);
-                                                icons::draw_play(ui, 11.0, pal.accent_cta_ink);
-                                                ui.label(
-                                                    RichText::new("Resume")
-                                                        .font(semibold_font(13.0))
-                                                        .color(pal.accent_cta_ink),
-                                                );
-                                            });
-                                        })
-                                        .response
-                                        .interact(egui::Sense::click())
-                                        .on_hover_text("Apply any edits to queued downstream nodes and continue");
-                                    if resume_resp.clicked() {
-                                        self.trigger_resume(ctx.clone());
-                                    }
-                                } else {
-                                    // Visual left-to-right order: [Status pill] [Pause | Stop] [Script & output]
-                                    egui::Frame::new()
-                                        .fill(pal.bg_surface)
-                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .corner_radius(6)
-                                        .inner_margin(Margin::symmetric(4, 2))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                ui.style_mut().spacing.interact_size.y = 22.0;
-                                                let pause_lbl = if pause_pending {
-                                                    "Pausing..."
-                                                } else {
-                                                    "Pause"
-                                                };
-                                                if ui
-                                                    .add_enabled(
-                                                        !pause_pending,
-                                                        egui::Button::new(
-                                                            RichText::new(pause_lbl).size(12.5).color(pal.warn),
-                                                        )
-                                                        .fill(Color32::TRANSPARENT)
-                                                        .stroke(Stroke::NONE),
-                                                    )
-                                                    .on_hover_text("Finish the active step, then pause to inspect outputs or edit downstream nodes")
-                                                    .clicked()
-                                                {
-                                                    self.trigger_pause(ctx.clone());
-                                                }
-
-                                                let (sep_rect, _) = ui.allocate_exact_size(
-                                                    vec2(1.0, 14.0),
-                                                    egui::Sense::hover(),
-                                                );
-                                                ui.painter().line_segment(
-                                                    [sep_rect.center_top(), sep_rect.center_bottom()],
-                                                    Stroke::new(1.0_f32, pal.border),
-                                                );
-
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("Stop").size(12.5).color(pal.error),
-                                                        )
-                                                        .fill(Color32::TRANSPARENT)
-                                                        .stroke(Stroke::NONE),
-                                                    )
-                                                    .on_hover_text("Cancel remaining queued steps cleanly after the active step")
-                                                    .clicked()
-                                                {
-                                                    self.trigger_cancel(ctx.clone());
-                                                }
-                                            });
-                                        });
-
-                                    let status_txt = match &self.run_status {
-                                        Some(st) if st.total_steps > 0 => format!(
-                                            "Running {}/{}",
-                                            st.current_step.max(1).min(st.total_steps),
-                                            st.total_steps
-                                        ),
-                                        _ => "Running...".to_string(),
-                                    };
-                                    egui::Frame::new()
-                                        .fill(pal.bg_input)
-                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .corner_radius(6)
-                                        .inner_margin(Margin::symmetric(8, 3))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.set_height(18.0);
-                                                let (dot_r, _) = ui.allocate_exact_size(
-                                                    vec2(7.0, 7.0),
-                                                    egui::Sense::hover(),
-                                                );
-                                                ui.painter().circle_filled(
-                                                    dot_r.center(),
-                                                    3.0,
-                                                    pal.online_ink,
-                                                );
-                                                ui.label(
-                                                    RichText::new(status_txt)
-                                                        .size(12.0)
-                                                        .color(pal.ink_secondary),
-                                                );
-                                            });
-                                        });
-                                }
-                            } else {
-                                let split_frame = egui::Frame::new()
-                                    .fill(pal.accent)
-                                    .corner_radius(6)
-                                    .inner_margin(Margin::symmetric(2, 2))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 2.0;
-                                            let run_btn = ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Run pipeline")
-                                                            .font(semibold_font(13.0))
-                                                            .color(pal.accent_cta_ink),
-                                                    )
-                                                    .fill(Color32::TRANSPARENT)
-                                                    .stroke(Stroke::NONE)
-                                                    .min_size(vec2(0.0, 22.0)),
-                                                )
-                                                .on_hover_text("Execute the pipeline with the configured CPU cores & RAM budget");
-                                            if run_btn.clicked() {
-                                                self.run_resources_open = false;
-                                                self.trigger_run(ctx.clone(), false);
-                                            }
-
-                                            let (div_rect, _) = ui.allocate_exact_size(
-                                                vec2(1.0, 16.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().line_segment(
-                                                [div_rect.center_top(), div_rect.center_bottom()],
-                                                Stroke::new(
-                                                    1.0_f32,
-                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 70),
-                                                ),
-                                            );
-
-                                            let mut res_tip = "Allocate CPU cores & RAM for all multi-core local tools".to_string();
-                                            if self.default_cpu_cores.is_some() || self.default_ram_gb.is_some() {
-                                                let c_lbl = self
-                                                    .default_cpu_cores
-                                                    .map(|c| format!("{c} cores"))
-                                                    .unwrap_or_else(|| "Auto cores".to_string());
-                                                let r_lbl = self
-                                                    .default_ram_gb
-                                                    .map(|r| format!("{r:.1} GB RAM"))
-                                                    .unwrap_or_else(|| "Auto RAM".to_string());
-                                                res_tip = format!("Active budget: {c_lbl}, {r_lbl}\nClick to adjust");
-                                            }
-                                            let arrow_btn = ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("▾")
-                                                            .font(semibold_font(12.0))
-                                                            .color(pal.accent_cta_ink),
-                                                    )
-                                                    .fill(if self.run_resources_open {
-                                                        Color32::from_rgba_unmultiplied(0, 0, 0, 35)
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    })
-                                                    .stroke(Stroke::NONE)
-                                                    .min_size(vec2(22.0, 22.0)),
-                                                )
-                                                .on_hover_text(res_tip);
-                                            if arrow_btn.clicked() {
-                                                self.run_resources_open = !self.run_resources_open;
-                                            }
-                                        });
-                                    });
-                                self.run_split_rect = Some(split_frame.response.rect);
-
-                                if ui.button("Dry run").clicked() {
-                                    self.run_resources_open = false;
-                                    self.trigger_run(ctx.clone(), true);
-                                }
-
-                                if ui.button("Validate").clicked() {
-                                    self.run_resources_open = false;
-                                    let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
-                                    let client = self.client.clone();
-                                    let tx = self.tx.clone();
-                                    let ctx_c = ctx.clone();
-                                    thread::spawn(move || {
-                                        let evt = match client.validate_preset(&preset) {
-                                            Ok(res) => WorkerEvent::Validated(res.execution_order),
-                                            Err(err) => WorkerEvent::Error(err),
-                                        };
-                                        let _ = tx.send(evt);
-                                        ctx_c.request_repaint();
-                                    });
-                                }
-                            }
-                        });
+                        if single_row {
+                            self.draw_topbar_actions(ui, ctx, pal);
+                        }
                     },
                 );
+
+                if !single_row {
+                    ui.add_space(4.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(row_w, TOPBAR_ROW_H),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.style_mut().spacing.interact_size.y = TOPBAR_CTRL_H;
+                            ui.spacing_mut().button_padding = vec2(10.0, 4.0);
+                            self.draw_topbar_actions(ui, ctx, pal);
+                        },
+                    );
+                }
             });
+    }
+
+    fn draw_topbar_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) {
+        const TOPBAR_CTRL_H: f32 = 28.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.style_mut().spacing.interact_size.y = TOPBAR_CTRL_H;
+            ui.spacing_mut().button_padding = vec2(10.0, 4.0);
+            let script_btn = egui::Button::new("Script & output")
+                .selected(self.show_bottom_panel)
+                .min_size(vec2(0.0, TOPBAR_CTRL_H));
+            if ui.add(script_btn).clicked() {
+                self.show_bottom_panel = !self.show_bottom_panel;
+                self.active_tab = AppTab::Workbench;
+            }
+
+            if self.is_running {
+                let is_paused = self.is_paused();
+                let pause_pending = self
+                    .run_status
+                    .as_ref()
+                    .map(|s| s.pause_requested)
+                    .unwrap_or(false);
+
+                let stop_lbl = if self.stop_requested { "Stopping..." } else { "Stop" };
+                if is_paused {
+                    if ui
+                        .add_enabled(
+                            !self.stop_requested,
+                            egui::Button::new(RichText::new(stop_lbl).color(pal.error))
+                                .min_size(vec2(0.0, TOPBAR_CTRL_H)),
+                        )
+                        .on_hover_text("Stop the active step immediately and cancel remaining queued steps")
+                        .clicked()
+                    {
+                        self.trigger_cancel(ctx.clone());
+                    }
+
+                    if ui
+                        .add(
+                            egui::Button::new("Inspect Results")
+                                .min_size(vec2(0.0, TOPBAR_CTRL_H)),
+                        )
+                        .on_hover_text("Open intermediate files generated up to this pause point")
+                        .clicked()
+                    {
+                        if let Some(rid) = self
+                            .run_status
+                            .as_ref()
+                            .and_then(|s| s.run_id.clone())
+                        {
+                            self.selected_run_id = Some(rid);
+                        }
+                        self.active_tab = AppTab::Results;
+                        self.spawn_refresh_history(ctx.clone());
+                    }
+
+                    let resume_resp = egui::Frame::new()
+                        .fill(pal.accent)
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(12, 0))
+                        .show(ui, |ui| {
+                            ui.set_height(TOPBAR_CTRL_H);
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            ui.label(
+                                RichText::new("Resume")
+                                    .font(semibold_font(13.5))
+                                    .color(pal.accent_cta_ink),
+                            );
+                            icons::draw_play(ui, 11.0, pal.accent_cta_ink);
+                        })
+                        .response
+                        .interact(egui::Sense::click())
+                        .on_hover_text("Apply any edits to queued downstream nodes and continue");
+                    if resume_resp.clicked() {
+                        self.trigger_resume(ctx.clone());
+                    }
+                } else {
+                    // Visual left-to-right order: [Status pill] [Pause | Stop] [Script & output]
+                    egui::Frame::new()
+                        .fill(pal.bg_surface)
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(6, 0))
+                        .show(ui, |ui| {
+                            ui.set_height(TOPBAR_CTRL_H);
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.style_mut().spacing.interact_size.y = 22.0;
+                            if ui
+                                .add_enabled(
+                                    !self.stop_requested,
+                                    egui::Button::new(
+                                        RichText::new(stop_lbl).size(12.5).color(pal.error),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                                )
+                                .on_hover_text("Stop the active step immediately and cancel remaining queued steps")
+                                .clicked()
+                            {
+                                self.trigger_cancel(ctx.clone());
+                            }
+
+                            let (sep_rect, _) =
+                                ui.allocate_exact_size(vec2(1.0, 14.0), egui::Sense::hover());
+                            ui.painter().line_segment(
+                                [sep_rect.center_top(), sep_rect.center_bottom()],
+                                Stroke::new(1.0_f32, pal.border),
+                            );
+
+                            let pause_lbl = if pause_pending { "Pausing..." } else { "Pause" };
+                            if ui
+                                .add_enabled(
+                                    !pause_pending,
+                                    egui::Button::new(
+                                        RichText::new(pause_lbl).size(12.5).color(pal.warn),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                                )
+                                .on_hover_text("Finish the active step, then pause to inspect outputs or edit downstream nodes")
+                                .clicked()
+                            {
+                                self.trigger_pause(ctx.clone());
+                            }
+                        });
+
+                    let status_txt = match &self.run_status {
+                        Some(st) if st.total_steps > 0 => format!(
+                            "Running {}/{}",
+                            st.current_step.max(1).min(st.total_steps),
+                            st.total_steps
+                        ),
+                        _ => "Running...".to_string(),
+                    };
+                    egui::Frame::new()
+                        .fill(pal.bg_input)
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(8, 0))
+                        .show(ui, |ui| {
+                            ui.set_height(TOPBAR_CTRL_H);
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(
+                                RichText::new(status_txt)
+                                    .size(12.0)
+                                    .color(pal.ink_secondary),
+                            );
+                            let (dot_r, _) =
+                                ui.allocate_exact_size(vec2(7.0, 7.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_r.center(), 3.0, pal.online_ink);
+                        });
+                }
+            } else {
+                let split_frame = egui::Frame::new()
+                    .fill(pal.accent)
+                    .corner_radius(6)
+                    .inner_margin(Margin::same(0))
+                    .show(ui, |ui| {
+                        ui.set_height(TOPBAR_CTRL_H);
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let mut res_tip =
+                            "Allocate CPU cores & RAM for all multi-core local tools".to_string();
+                        if self.default_cpu_cores.is_some() || self.default_ram_gb.is_some() {
+                            let c_lbl = self
+                                .default_cpu_cores
+                                .map(|c| format!("{c} cores"))
+                                .unwrap_or_else(|| "Auto cores".to_string());
+                            let r_lbl = self
+                                .default_ram_gb
+                                .map(|r| format!("{r:.1} GB RAM"))
+                                .unwrap_or_else(|| "Auto RAM".to_string());
+                            res_tip = format!("Active budget: {c_lbl}, {r_lbl}\nClick to adjust");
+                        }
+                        let (arrow_rect, arrow_resp) =
+                            ui.allocate_exact_size(vec2(22.0, TOPBAR_CTRL_H), egui::Sense::click());
+                        if self.run_resources_open || arrow_resp.hovered() {
+                            ui.painter().rect_filled(
+                                arrow_rect.shrink(2.0),
+                                CornerRadius::same(4),
+                                Color32::from_rgba_unmultiplied(0, 0, 0, 32),
+                            );
+                        }
+                        icons::draw_chevron_at(
+                            ui.painter(),
+                            arrow_rect,
+                            true,
+                            pal.accent_cta_ink,
+                        );
+                        let arrow_resp = arrow_resp.on_hover_text(res_tip);
+                        if arrow_resp.hovered() {
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        if arrow_resp.clicked() {
+                            self.run_resources_open = !self.run_resources_open;
+                        }
+
+                        let (div_rect, _) =
+                            ui.allocate_exact_size(vec2(1.0, 14.0), egui::Sense::hover());
+                        ui.painter().line_segment(
+                            [div_rect.center_top(), div_rect.center_bottom()],
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                            ),
+                        );
+
+                        let run_seg = egui::Frame::new()
+                            .inner_margin(Margin::symmetric(9, 0))
+                            .show(ui, |ui| {
+                                ui.set_height(TOPBAR_CTRL_H);
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui.label(
+                                    RichText::new("Run pipeline")
+                                        .font(semibold_font(13.5))
+                                        .color(pal.accent_cta_ink),
+                                );
+                                icons::draw_play(ui, 10.5, pal.accent_cta_ink);
+                            })
+                            .response
+                            .interact(egui::Sense::click())
+                            .on_hover_text(
+                                "Execute the pipeline with the configured CPU cores & RAM budget",
+                            );
+                        if run_seg.hovered() {
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            ui.painter().rect_filled(
+                                run_seg.rect.shrink(2.0),
+                                CornerRadius::same(4),
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                            );
+                        }
+                        if run_seg.clicked() {
+                            self.run_resources_open = false;
+                            self.trigger_run(ctx.clone(), false);
+                        }
+                    });
+                self.run_split_rect = Some(split_frame.response.rect);
+
+                if ui
+                    .add(egui::Button::new("Dry run").min_size(vec2(0.0, TOPBAR_CTRL_H)))
+                    .clicked()
+                {
+                    self.run_resources_open = false;
+                    self.trigger_run(ctx.clone(), true);
+                }
+
+                if ui
+                    .add(egui::Button::new("Validate").min_size(vec2(0.0, TOPBAR_CTRL_H)))
+                    .clicked()
+                {
+                    self.run_resources_open = false;
+                    let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+                    let client = self.client.clone();
+                    let tx = self.tx.clone();
+                    let ctx_c = ctx.clone();
+                    thread::spawn(move || {
+                        let evt = match client.validate_preset(&preset) {
+                            Ok(res) => WorkerEvent::Validated(res.execution_order),
+                            Err(err) => WorkerEvent::Error(err),
+                        };
+                        let _ = tx.send(evt);
+                        ctx_c.request_repaint();
+                    });
+                }
+            }
+        });
     }
 
     fn is_paused(&self) -> bool {
@@ -2360,10 +2556,8 @@ impl LocalBiolabApp {
         });
     }
 
-    fn trigger_cancel(&mut self, ctx: egui::Context) {
-        let Some(job_id) = self.run_status.as_ref().map(|s| s.job_id.clone()) else {
-            return;
-        };
+    fn spawn_cancel_job(&mut self, job_id: String, ctx: egui::Context) {
+        self.stop_sent_job_id = Some(job_id.clone());
         let client = self.client.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -2376,11 +2570,23 @@ impl LocalBiolabApp {
         });
     }
 
+    fn trigger_cancel(&mut self, ctx: egui::Context) {
+        self.stop_requested = true;
+        if let Some(job_id) = self.run_status.as_ref().map(|s| s.job_id.clone()) {
+            if self.stop_sent_job_id.as_deref() != Some(job_id.as_str()) {
+                self.spawn_cancel_job(job_id, ctx);
+            }
+        }
+    }
+
     fn trigger_run(&mut self, ctx: egui::Context, dry_run: bool) {
         self.apply_global_cores_to_snarl();
         self.is_running = true;
+        self.stop_requested = false;
+        self.stop_sent_job_id = None;
         self.banner = None;
         self.run_result = None;
+        self.run_status = None;
         for (_, node_info) in self.snarl.nodes_ids_data_mut() {
             node_info.value.run_status = Some("Queued".to_string());
         }
@@ -2401,7 +2607,7 @@ impl LocalBiolabApp {
             ctx.request_repaint();
 
             loop {
-                thread::sleep(Duration::from_millis(500));
+                thread::sleep(Duration::from_millis(1000));
                 match client.get_run_status(&job_id) {
                     Ok(status) => {
                         let state = status.state.clone();
@@ -3030,13 +3236,6 @@ impl LocalBiolabApp {
                     }
 
                     ui.add_enabled_ui(!is_done_locked, |ui| {
-                    ui.checkbox(
-                        &mut node.pause_after,
-                        RichText::new("Pause pipeline after this step (breakpoint)").size(12.0),
-                    )
-                    .on_hover_text("Automatically pause right after this node finishes so you can inspect outputs or adjust downstream tools");
-                    ui.add_space(8.0);
-
                     if manifest.backends.online.is_some() || manifest.backends.local.is_some() {
                         ui.label(
                             RichText::new("Execution mode")
@@ -3378,6 +3577,15 @@ impl LocalBiolabApp {
                             apply_inferred_port_type(manifest, &mut node.parameters, detected);
                         }
                     }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.checkbox(
+                        &mut node.pause_after,
+                        RichText::new("Pause pipeline after this step (breakpoint)").size(12.0),
+                    )
+                    .on_hover_text("Automatically pause right after this node finishes so you can inspect outputs or adjust downstream tools");
                     });
                 });
             });
@@ -4398,7 +4606,7 @@ impl LocalBiolabApp {
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .text(format!("Installing {done}/{total}: {current_tool}"))
-                            .animate(true),
+                            .animate(false),
                     );
                 }
 
@@ -4849,7 +5057,7 @@ impl LocalBiolabApp {
                                         );
                                     }
                                 } else if self.is_running {
-                                    ui.add(egui::Spinner::new().size(13.0).color(pal.accent));
+                                    draw_running_dot(ui, 13.0, pal.accent);
                                     ui.label(
                                         RichText::new(&st.message)
                                             .font(semibold_font(12.0))
@@ -4920,7 +5128,7 @@ impl LocalBiolabApp {
                                 egui::ProgressBar::new(frac)
                                     .desired_width(140.0)
                                     .desired_height(12.0)
-                                    .animate(self.is_running && st.state == "running")
+                                    .animate(false)
                                     .fill(fill),
                             );
                         });
@@ -6056,7 +6264,7 @@ impl LocalBiolabApp {
                 ));
                 if self.loading_preview {
                     ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(15.0).color(pal.accent));
+                        draw_running_dot(ui, 15.0, pal.accent);
                         ui.label(
                             RichText::new("Loading output file...")
                                 .size(13.0)
@@ -6139,6 +6347,20 @@ impl LocalBiolabApp {
                             Some("JSON summary".to_string())
                         }
                     }
+                    ResultViewerKind::GenBank => Some("GenBank annotated construct".to_string()),
+                    ResultViewerKind::Sam => {
+                        let reads = preview
+                            .content
+                            .lines()
+                            .filter(|l| !l.trim().is_empty() && !l.starts_with('@'))
+                            .count();
+                        Some(format!("{reads} alignment(s)"))
+                    }
+                    ResultViewerKind::Fastq => {
+                        let reads = preview.content.lines().count() / 4;
+                        Some(format!("{reads} read(s)"))
+                    }
+                    ResultViewerKind::Html => Some("Interactive HTML report".to_string()),
                     ResultViewerKind::RawOnly => None,
                 };
 
@@ -6189,11 +6411,20 @@ impl LocalBiolabApp {
                     && !has_dca_map
                     && viewer_kind == ResultViewerKind::Table
                     && viewers::is_differential_expression_tsv(&preview.filename, &preview.content);
+                let has_hist = !has_cons
+                    && !has_dca_map
+                    && !has_volcano
+                    && viewer_kind == ResultViewerKind::Table
+                    && viewers::is_length_distribution_tsv(&preview.filename, &preview.content);
+                let has_plot_script = viewer_kind == ResultViewerKind::Image
+                    && self.companion_plot_script.is_some();
                 let draw_mode_tabs = |ui: &mut egui::Ui,
                                       mode: &mut ResultViewMode,
                                       has_plot: bool,
                                       is_dca: bool,
-                                      is_volcano: bool| match viewer_kind {
+                                      is_volcano: bool,
+                                      is_hist: bool,
+                                      has_script: bool| match viewer_kind {
                     ResultViewerKind::Structure => {
                         ui.selectable_value(mode, ResultViewMode::Formatted, "3D Viewer");
                         ui.selectable_value(mode, ResultViewMode::Raw, "Raw text");
@@ -6202,8 +6433,29 @@ impl LocalBiolabApp {
                         ui.selectable_value(mode, ResultViewMode::Formatted, "Alignment");
                         ui.selectable_value(mode, ResultViewMode::Raw, "Raw text");
                     }
+                    ResultViewerKind::GenBank => {
+                        ui.selectable_value(mode, ResultViewMode::Formatted, "GenBank Map");
+                        ui.selectable_value(mode, ResultViewMode::Raw, "Raw text");
+                    }
+                    ResultViewerKind::Sam => {
+                        ui.selectable_value(mode, ResultViewMode::Formatted, "Read Alignments");
+                        ui.selectable_value(mode, ResultViewMode::Raw, "Raw text");
+                    }
+                    ResultViewerKind::Fastq => {
+                        ui.selectable_value(mode, ResultViewMode::Formatted, "FASTQ QC");
+                        ui.selectable_value(mode, ResultViewMode::Raw, "Raw text");
+                    }
+                    ResultViewerKind::Html => {
+                        ui.selectable_value(mode, ResultViewMode::Formatted, "HTML Report");
+                        ui.selectable_value(mode, ResultViewMode::Raw, "Raw HTML");
+                    }
                     ResultViewerKind::Image => {
-                        ui.selectable_value(mode, ResultViewMode::Formatted, "Image");
+                        if has_script {
+                            ui.selectable_value(mode, ResultViewMode::Formatted, "Figure");
+                            ui.selectable_value(mode, ResultViewMode::Raw, "Python Script (.py)");
+                        } else {
+                            ui.selectable_value(mode, ResultViewMode::Formatted, "Image");
+                        }
                     }
                     ResultViewerKind::Table => {
                         if has_plot {
@@ -6214,6 +6466,9 @@ impl LocalBiolabApp {
                             ui.selectable_value(mode, ResultViewMode::Table, "Table");
                         } else if is_volcano {
                             ui.selectable_value(mode, ResultViewMode::Formatted, "Volcano Plot");
+                            ui.selectable_value(mode, ResultViewMode::Table, "Table");
+                        } else if is_hist {
+                            ui.selectable_value(mode, ResultViewMode::Formatted, "Histogram");
                             ui.selectable_value(mode, ResultViewMode::Table, "Table");
                         } else {
                             ui.selectable_value(mode, ResultViewMode::Formatted, "Table");
@@ -6238,6 +6493,8 @@ impl LocalBiolabApp {
                                 has_cons,
                                 has_dca_map,
                                 has_volcano,
+                                has_hist,
+                                has_plot_script,
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if let Some(run) = active_run {
@@ -6256,8 +6513,37 @@ impl LocalBiolabApp {
                                         ));
                                     }
                                 }
+                                if viewer_kind == ResultViewerKind::Image {
+                                    if let Some(svg_rel) = &self.companion_svg_rel {
+                                        if ui.small_button("Save SVG...").clicked() {
+                                            if let Some(rid) = &self.selected_run_id {
+                                                let svg_name = std::path::Path::new(svg_rel)
+                                                    .file_name()
+                                                    .and_then(|s| s.to_str())
+                                                    .unwrap_or("figure.svg")
+                                                    .to_string();
+                                                save_req = Some((
+                                                    rid.clone(),
+                                                    svg_rel.clone(),
+                                                    svg_name,
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    if let Some((s_name, s_code)) = &self.companion_plot_script {
+                                        if ui.small_button("Save Script (.py)...").clicked() {
+                                            export_req = Some((s_name.clone(), s_code.clone()));
+                                        }
+                                    }
+                                }
                                 if ui.small_button("Copy").clicked() {
-                                    copy_text = Some(preview.content.clone());
+                                    if viewer_kind == ResultViewerKind::Image {
+                                        if let Some((_, s_code)) = &self.companion_plot_script {
+                                            copy_text = Some(s_code.clone());
+                                        }
+                                    } else {
+                                        copy_text = Some(preview.content.clone());
+                                    }
                                 }
                             });
                         },
@@ -6270,12 +6556,20 @@ impl LocalBiolabApp {
                             has_cons,
                             has_dca_map,
                             has_volcano,
+                            has_hist,
+                            has_plot_script,
                         );
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui.small_button("Copy").clicked() {
-                            copy_text = Some(preview.content.clone());
+                            if viewer_kind == ResultViewerKind::Image {
+                                if let Some((_, s_code)) = &self.companion_plot_script {
+                                    copy_text = Some(s_code.clone());
+                                }
+                            } else {
+                                copy_text = Some(preview.content.clone());
+                            }
                         }
                         if ui.small_button("Save copy...").clicked() {
                             if let (Some(rid), Some(rel)) =
@@ -6283,6 +6577,26 @@ impl LocalBiolabApp {
                             {
                                 save_req =
                                     Some((rid.clone(), rel.clone(), preview.filename.clone()));
+                            }
+                        }
+                        if viewer_kind == ResultViewerKind::Image {
+                            if let Some(svg_rel) = &self.companion_svg_rel {
+                                if ui.small_button("Save SVG...").clicked() {
+                                    if let Some(rid) = &self.selected_run_id {
+                                        let svg_name = std::path::Path::new(svg_rel)
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("figure.svg")
+                                            .to_string();
+                                        save_req =
+                                            Some((rid.clone(), svg_rel.clone(), svg_name));
+                                    }
+                                }
+                            }
+                            if let Some((s_name, s_code)) = &self.companion_plot_script {
+                                if ui.small_button("Save Script (.py)...").clicked() {
+                                    export_req = Some((s_name.clone(), s_code.clone()));
+                                }
                             }
                         }
                         if let Some(run) = active_run {
@@ -6302,7 +6616,9 @@ impl LocalBiolabApp {
                         || (viewer_kind == ResultViewerKind::Alignment
                             && self.alignment_preview.is_some())
                         || (viewer_kind == ResultViewerKind::Image
-                            && self.image_preview.is_some()));
+                            && self.image_preview.is_some())
+                        || (viewer_kind == ResultViewerKind::Html
+                            && self.result_view_mode == ResultViewMode::Formatted));
 
                 if preview.truncated && (!has_formatted_widget) {
                     ui.add_space(6.0);
@@ -6406,7 +6722,52 @@ impl LocalBiolabApp {
                         }
                     }
                 } else if viewer_kind == ResultViewerKind::Image {
-                    if let Some((iw, ih, tex)) = &self.image_preview {
+                    if self.result_view_mode == ResultViewMode::Raw {
+                        if let Some((s_name, s_code)) = &self.companion_plot_script {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Standalone Python script ({s_name}) — run inside this node output folder with: python {s_name}"
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.ink_secondary),
+                                );
+                                if ui.small_button("Copy Script").clicked() {
+                                    copy_text = Some(s_code.clone());
+                                }
+                                if ui.small_button("Save Script (.py)...").clicked() {
+                                    export_req = Some((s_name.clone(), s_code.clone()));
+                                }
+                            });
+                            ui.add_space(6.0);
+                            egui::Frame::new()
+                                .fill(pal.bg_input)
+                                .corner_radius(6)
+                                .inner_margin(Margin::same(10))
+                                .show(ui, |ui| {
+                                    egui::ScrollArea::both()
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(s_code)
+                                                        .monospace()
+                                                        .size(12.0)
+                                                        .color(pal.ink),
+                                                )
+                                                .selectable(true),
+                                            );
+                                        });
+                                });
+                        } else {
+                            ui.label(
+                                RichText::new("No companion plot reproduction script found for this image.")
+                                    .size(12.0)
+                                    .color(pal.ink_secondary),
+                            );
+                        }
+                    } else if let Some((iw, ih, tex)) = &self.image_preview {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                             ui.label(RichText::new("Zoom:").size(11.5).color(pal.ink_secondary));
@@ -6465,11 +6826,60 @@ impl LocalBiolabApp {
                                 .color(pal.ink_secondary),
                         );
                     }
+                } else if !show_raw && viewer_kind == ResultViewerKind::Html {
+                    let mut html_shown = false;
+                    if let (Some(rid), Some(rel)) = (
+                        self.selected_run_id.as_deref(),
+                        self.selected_file_rel.as_deref(),
+                    ) {
+                        let avail = ui.available_size();
+                        let vw = if avail.x.is_finite() { avail.x.max(80.0) } else { 640.0 };
+                        let vh = if avail.y.is_finite() { avail.y.max(80.0) } else { 420.0 };
+                        let next_rect = egui::Rect::from_min_size(ui.cursor().min, vec2(vw, vh));
+                        let viewport_rect = ctx.input(|i| i.content_rect());
+                        let popup_open = egui::Popup::is_any_open(ctx) || self.bulk_install_open;
+                        if self.structure_webview.show_html_report(
+                            ctx,
+                            frame,
+                            next_rect,
+                            viewport_rect,
+                            ctx.pixels_per_point(),
+                            rid,
+                            rel,
+                            pal.is_dark,
+                            popup_open,
+                        ) == WebViewSlot::Active
+                        {
+                            let (alloc_rect, _) =
+                                ui.allocate_exact_size(vec2(vw, vh), egui::Sense::hover());
+                            ui.painter().rect(
+                                alloc_rect,
+                                6.0,
+                                pal.bg_input,
+                                Stroke::new(1.0_f32, pal.border),
+                                egui::StrokeKind::Inside,
+                            );
+                            html_shown = true;
+                        }
+                    }
+                    if !html_shown {
+                        ui.label(
+                            RichText::new("Embedded HTML WebView unavailable here — use 'Open run folder' or switch to 'Raw HTML'.")
+                                .size(12.5)
+                                .color(pal.ink_secondary),
+                        );
+                    }
                 } else if !show_raw
                     && viewer_kind == ResultViewerKind::Json
                     && self.result_view_mode == ResultViewMode::Formatted
                 {
-                    viewers::draw_json_summary_viewer(ui, pal, &preview.content);
+                    viewers::draw_json_summary_viewer(
+                        ui,
+                        pal,
+                        &preview.filename,
+                        &preview.content,
+                        &mut self.table_view,
+                    );
                 } else if !show_raw
                     && viewer_kind == ResultViewerKind::Table
                     && self.result_view_mode == ResultViewMode::Formatted
@@ -6507,8 +6917,44 @@ impl LocalBiolabApp {
                         &preview.content,
                         &mut self.table_view,
                     );
+                } else if !show_raw
+                    && viewer_kind == ResultViewerKind::Table
+                    && self.result_view_mode == ResultViewMode::Formatted
+                    && has_hist
+                {
+                    export_req = viewers::draw_length_histogram_viewer(
+                        ui,
+                        pal,
+                        &preview.filename,
+                        &preview.content,
+                        &mut self.table_view,
+                    );
                 } else if !show_raw && viewer_kind == ResultViewerKind::Table {
                     export_req = viewers::draw_table_viewer(
+                        ui,
+                        pal,
+                        &preview.filename,
+                        &preview.content,
+                        &mut self.table_view,
+                    );
+                } else if !show_raw && viewer_kind == ResultViewerKind::GenBank {
+                    viewers::draw_genbank_viewer(
+                        ui,
+                        pal,
+                        &preview.filename,
+                        &preview.content,
+                        &mut self.table_view,
+                    );
+                } else if !show_raw && viewer_kind == ResultViewerKind::Sam {
+                    viewers::draw_sam_viewer(
+                        ui,
+                        pal,
+                        &preview.filename,
+                        &preview.content,
+                        &mut self.table_view,
+                    );
+                } else if !show_raw && viewer_kind == ResultViewerKind::Fastq {
+                    viewers::draw_fastq_viewer(
                         ui,
                         pal,
                         &preview.filename,
@@ -6782,6 +7228,8 @@ mod tests {
             bulk_install_search: String::new(),
             bulk_install_progress: None,
             is_running: false,
+            stop_requested: false,
+            stop_sent_job_id: None,
             confirm_delete_pipeline: false,
             show_bottom_panel: false,
             bottom_tab: BottomTab::Script,
@@ -6855,6 +7303,8 @@ mod tests {
             image_preview: None,
             image_zoom: 0.0,
             conservation_preview: None,
+            companion_plot_script: None,
+            companion_svg_rel: None,
             viewer_error: None,
             result_view_mode: ResultViewMode::Formatted,
             structure_view: StructureViewState::default(),
@@ -7131,6 +7581,72 @@ mod tests {
     }
 
     #[test]
+    fn topbar_split_run_button_is_compact_and_never_overlaps_on_resize() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(ThemeMode::Dark);
+        configure_fonts(&ctx);
+        configure_visuals(&ctx, pal);
+        let mut app = test_app_with_results(pal);
+        app.active_tab = AppTab::Workbench;
+        app.pipeline_meta.name =
+            "Very Long Benchmark Pipeline Name For Truncation Check".to_string();
+        app.hardware = Some(crate::models::HostHardware {
+            os_name: "Linux".to_string(),
+            is_wsl2: false,
+            cpu_cores: 16,
+            ram_gb: 32.0,
+            free_disk_gb: 200.0,
+            gpu_name: Some("RTX 4080".to_string()),
+            gpu_vram_gb: 16.0,
+            env_backend: Some("pixi".to_string()),
+            env_binary: Some("pixi".to_string()),
+            ram_note: None,
+        });
+
+        for viewport_w in [1360.0_f32, 900.0_f32] {
+            app.run_split_rect = None;
+            let mut validate_h = 0.0_f32;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(viewport_w, 860.0),
+                    )),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    app.draw_topbar(ctx, pal);
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().button_padding.y = 4.0;
+                        validate_h = ui
+                            .add(egui::Button::new("Validate").min_size(vec2(0.0, 28.0)))
+                            .rect
+                            .height();
+                    });
+                });
+            }
+            let r = app
+                .run_split_rect
+                .expect("run_split_rect should be captured in draw_topbar");
+            assert!(
+                r.width() > 90.0 && r.width() < 175.0,
+                "split Run pipeline button width out of compact range at {viewport_w}px: {}",
+                r.width()
+            );
+            assert!(
+                (r.height() - 28.0).abs() <= 0.5 && (validate_h - r.height()).abs() <= 0.5,
+                "split Run pipeline button height ({}) should match Validate/Dry run/Script & output ({validate_h}) at {viewport_w}px",
+                r.height()
+            );
+            assert!(
+                r.left() >= 0.0 && r.right() <= viewport_w,
+                "split Run pipeline button out of viewport bounds at {viewport_w}px: {:?}",
+                r
+            );
+        }
+    }
+
+    #[test]
     fn results_explorer_panel_never_ratchets_width() {
         let ctx = egui::Context::default();
         let pal = Palette::for_mode(ThemeMode::Dark);
@@ -7255,6 +7771,8 @@ mod tests {
                 alignment: None,
                 image_rgba: None,
                 conservation: None,
+                companion_plot_script: None,
+                companion_svg_rel: None,
                 viewer_error: None,
             })
             .unwrap();
@@ -7274,6 +7792,8 @@ mod tests {
                 alignment: None,
                 image_rgba: Some((1, 1, vec![255, 0, 0, 255])),
                 conservation: None,
+                companion_plot_script: None,
+                companion_svg_rel: None,
                 viewer_error: None,
             })
             .unwrap();
@@ -7547,5 +8067,180 @@ mod tests {
         assert_eq!(app.snarl.node_ids().count(), 1);
         app.redo_graph();
         assert_eq!(app.snarl.node_ids().count(), 2);
+    }
+
+    #[test]
+    fn idle_workbench_and_results_stop_repainting_after_settle() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(ThemeMode::Dark);
+        configure_fonts(&ctx);
+        configure_visuals(&ctx, pal);
+        let mut app = test_app_with_results(pal);
+
+        let tool_src: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "demo-src",
+                "name": "Demo Source",
+                "version": "1.0",
+                "category": "data-input",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": {
+                    "inputs": [],
+                    "outputs": [{ "name": "out", "label": "Seq", "type": "sequence.protein.fasta", "cardinality": "single", "required": true }]
+                },
+                "parameters": [{ "name": "tag", "label": "Tag", "type": "string", "default": "A", "help": "h" }],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+        let tool_dst: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "demo-dst",
+                "name": "Demo Sink",
+                "version": "1.0",
+                "category": "analysis",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": {
+                    "inputs": [{ "name": "inp", "label": "Seq", "type": "sequence.protein.fasta", "cardinality": "single", "required": true }],
+                    "outputs": []
+                },
+                "parameters": [],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+        app.tools.push(tool_src.clone());
+        app.tools.push(tool_dst.clone());
+
+        let n1 = app.snarl.insert_node(
+            egui::pos2(100.0, 120.0),
+            BioNode {
+                id: "n1".to_string(),
+                tool: tool_src,
+                mode: "local".to_string(),
+                cpu_cores: 1,
+                pause_after: false,
+                parameters: serde_json::Map::new(),
+                static_inputs: BTreeMap::new(),
+                run_status: None,
+            },
+        );
+        let n2 = app.snarl.insert_node(
+            egui::pos2(440.0, 140.0),
+            BioNode {
+                id: "n2".to_string(),
+                tool: tool_dst,
+                mode: "local".to_string(),
+                cpu_cores: 1,
+                pause_after: false,
+                parameters: serde_json::Map::new(),
+                static_inputs: BTreeMap::new(),
+                run_status: None,
+            },
+        );
+        app.snarl.connect(
+            egui_snarl::OutPinId { node: n1, output: 0 },
+            egui_snarl::InPinId { node: n2, input: 0 },
+        );
+
+        let run_tab = |app: &mut LocalBiolabApp, tab: AppTab| {
+            app.active_tab = tab;
+            for frame_idx in 0..12 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1360.0, 860.0),
+                    )),
+                    time: Some(1.0 + frame_idx as f64 * 0.016),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    if app.active_tab != app.last_rendered_tab {
+                        app.last_rendered_tab = app.active_tab;
+                        app.swapchain_flush_frames = 4;
+                    }
+                    app.draw_topbar(ctx, pal);
+                    app.draw_status_bar(ctx, pal);
+                    match app.active_tab {
+                        AppTab::Workbench => {
+                            app.draw_tools_panel(ctx, pal);
+                            app.draw_inspector_panel(ctx, pal);
+                            app.draw_bottom_panel(ctx, pal);
+                        }
+                        AppTab::Results => {
+                            app.draw_results_runs_panel(ctx, pal);
+                        }
+                        AppTab::Settings => {}
+                    }
+                    let mut canvas_rect = egui::Rect::NOTHING;
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(pal.bg_canvas))
+                        .show(ctx, |ui| {
+                            canvas_rect = ui.max_rect();
+                            app.draw_banner(ui, pal);
+                            match app.active_tab {
+                                AppTab::Workbench => {
+                                    let snarl_id = egui::Id::new(("localbiolab_snarl", app.snarl_epoch));
+                                    let mut viewer = BioViewer::new(
+                                        snarl_id,
+                                        pal,
+                                        &app.tools,
+                                        app.hardware.as_ref(),
+                                        app.default_cpu_cores,
+                                        &mut app.selected_node,
+                                        &mut app.banner,
+                                        &mut app.next_node_counter,
+                                    );
+                                    SnarlWidget::new()
+                                        .id(snarl_id)
+                                        .style(app.snarl_style.clone())
+                                        .show(&mut app.snarl, &mut viewer, ui);
+                                    app.last_snarl_transform = viewer.finish_routed_wires(ctx, &mut app.snarl);
+                                }
+                                AppTab::Results => {
+                                    app.draw_results_preview(ctx, None, ui, pal);
+                                }
+                                AppTab::Settings => {
+                                    app.draw_settings_tab(ctx, ui, pal);
+                                }
+                            }
+                        });
+                    if app.active_tab == AppTab::Workbench && canvas_rect.height() > 80.0 {
+                        app.draw_port_legend(ctx, canvas_rect, pal);
+                        app.draw_canvas_toolbar(ctx, canvas_rect, pal);
+                    }
+                    if app.swapchain_flush_frames > 0 {
+                        app.swapchain_flush_frames -= 1;
+                        ctx.request_repaint();
+                    }
+                });
+                let _ = output;
+            }
+            if ctx.has_requested_repaint() {
+                let causes = ctx.repaint_causes();
+                panic!("Tab {tab:?} still requesting repaint while idle after 12 frames: {causes:?}");
+            }
+        };
+
+        run_tab(&mut app, AppTab::Workbench);
+        run_tab(&mut app, AppTab::Results);
+        run_tab(&mut app, AppTab::Settings);
+
+        // Active pipeline state must also request zero continuous per-frame repaints.
+        app.is_running = true;
+        if let Some(node) = app.snarl.get_node_mut(n1) {
+            node.run_status = Some("Running...".to_string());
+        }
+        run_tab(&mut app, AppTab::Workbench);
     }
 }

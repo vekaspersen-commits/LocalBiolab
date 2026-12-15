@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
 
 from localbiolab.compiler import compile_script, load_preset, validate_graph
 from localbiolab.env_manager import EnvManager
@@ -90,13 +93,13 @@ class GromacsSuiteTests(unittest.TestCase):
         self.assertFalse(is_compatible("md.ligand_bundle", "md.system_bundle", "single", "single")[0])
 
     def test_gromacs_preset_validates_and_compiles(self) -> None:
-        preset_path = PRESETS_DIR / "fullstack-drug-discovery-docking-gromacs-md.localbiolab.yaml"
+        preset_path = PRESETS_DIR / "flagship-2-drug-discovery-gromacs-md.localbiolab.yaml"
         self.assertTrue(preset_path.is_file())
         preset = load_preset(preset_path)
         order = validate_graph(preset, self.registry)
-        self.assertEqual(len(order), 15)
-        self.assertLess(order.index("detect_p2rank"), order.index("prep_docking"))
-        self.assertLess(order.index("dock_gpu"), order.index("prep_md_ligand"))
+        self.assertEqual(len(order), 13)
+        self.assertLess(order.index("predict_pockets"), order.index("prep_docking"))
+        self.assertLess(order.index("dock_ligand"), order.index("prep_md_ligand"))
         self.assertLess(order.index("prep_md_ligand"), order.index("prep_md_system"))
         self.assertLess(order.index("prep_md_system"), order.index("run_md"))
         self.assertLess(order.index("run_md"), order.index("analyze_stability"))
@@ -214,6 +217,34 @@ class GromacsSuiteTests(unittest.TestCase):
             self.assertIn('id="playPauseBtn"', html_doc)
             self.assertIn('id="frameSlider"', html_doc)
             self.assertIn('id="speedSelect"', html_doc)
+
+    def test_hb_time_scale_uniform_for_ps_series(self) -> None:
+        fake_mpl = ModuleType("matplotlib")
+        fake_mpl.use = lambda *_a, **_kw: None  # type: ignore[attr-defined]
+        fake_plt = ModuleType("matplotlib.pyplot")
+        fake_ticker = ModuleType("matplotlib.ticker")
+        fake_mpl.ticker = fake_ticker  # type: ignore[attr-defined]
+        with patch.dict(
+            sys.modules,
+            {
+                "matplotlib": fake_mpl,
+                "matplotlib.pyplot": fake_plt,
+                "matplotlib.ticker": fake_ticker,
+                "numpy": ModuleType("numpy"),
+            },
+        ):
+            stab_mod = _load_module(
+                "gmx_stab_mod",
+                self.registry.get("gromacs-stability").directory / "analyze_stability.py",
+            )
+        hb_rows = [[float(ps), 4.0] for ps in range(0, 251)]
+        times_ns = [ps / 1000.0 for ps in range(0, 251)]
+        scale = stab_mod._hb_time_scale(hb_rows, times_ns)
+        self.assertEqual(scale, 1000.0)
+        scaled_x = [r[0] / scale for r in hb_rows]
+        self.assertEqual(scaled_x[1], 0.001)
+        self.assertEqual(max(scaled_x), 0.25)
+        self.assertEqual(stab_mod._hb_time_scale([[0.0, 3.0], [0.1, 4.0], [0.25, 5.0]], times_ns), 1.0)
 
 
 if __name__ == "__main__":

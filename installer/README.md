@@ -5,7 +5,7 @@ Everything needed to package LocalBiolab into a standalone Windows setup wizard 
 ## What the `.exe` Wizard Does
 
 1. **Standard Windows Install Wizard (NSIS Modern UI 2):**
-   - Welcome, MIT License, Optional Components (Desktop shortcut, Start Menu shortcuts, optional right-click *"Open with LocalBiolab"* for `.yaml` files without changing your default `.yaml` editor), Install Folder, and Add/Remove Programs uninstaller.
+   - Welcome, GNU GPL-3.0 License, Optional Components (Desktop shortcut, Start Menu shortcuts, optional right-click *"Open with LocalBiolab"* for `.yaml` files without changing your default `.yaml` editor), Install Folder, and Add/Remove Programs uninstaller.
    - Requests Windows Administrator rights (UAC) so it can install into `Program Files` and enable **WSL2** (`wsl.exe --install --no-distribution`) if the PC doesn't have it yet (prompting a reboot if Windows requires one, and automatically resuming on next login).
 2. **Zero-Knowledge First-Time Setup (`LocalBiolab.exe`):**
    - On first launch, checks WSL2 and automatically downloads a minimal Ubuntu 24.04 runtime (~30 MB), imports a dedicated `LocalBiolab` WSL2 distro (no Linux username/password prompts), installs Python 3 + `pyyaml`/`jsonschema`/`requests` + **Pixi** on `PATH`.

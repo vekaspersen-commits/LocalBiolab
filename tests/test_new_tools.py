@@ -994,6 +994,21 @@ DOCKED: ENDMDL
             "/mnt/c/Users/Alice/shannon_scores.tsv",
         )
         self.assertEqual(
+            mod.translate_path_for_host(
+                r"\\wsl.localhost\Ubuntu\home\vekaspersen\Project_1\runs\x\trajectory_bundle.tar.gz",
+                is_windows=False,
+            ),
+            "/home/vekaspersen/Project_1/runs/x/trajectory_bundle.tar.gz",
+        )
+        self.assertEqual(
+            mod.translate_path_for_host(r'"\\wsl$\Ubuntu-22.04\home\alice\seqs.fasta"', is_windows=False),
+            "/home/alice/seqs.fasta",
+        )
+        self.assertEqual(
+            mod.translate_path_for_host(r"\\wsl.localhost\Ubuntu", is_windows=False),
+            "/",
+        )
+        self.assertEqual(
             mod.translate_path_for_host("/mnt/d/data/hits.fasta", is_windows=True),
             r"D:\data\hits.fasta",
         )

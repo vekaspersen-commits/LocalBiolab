@@ -35,7 +35,7 @@ class LibraryExpansion8Tests(unittest.TestCase):
             "sanger-verify": "dna-cloning",
             "abnumber-cdr": "protein-design",
             "antifold": "protein-design",
-            "protein-solubility": "analysis",
+            "protein-props": "analysis",
             "boltz-cofold": "structure",
         }
         for tid, cat in expected.items():

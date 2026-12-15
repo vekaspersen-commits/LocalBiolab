@@ -72,7 +72,7 @@ class ServerTests(unittest.TestCase):
 
                 st, tools = _req(f"{base}/api/tools")
                 self.assertEqual(st, 200)
-                self.assertEqual(len(tools), 80)
+                self.assertEqual(len(tools), 88)
                 self.assertTrue(all(not t["installed"] for t in tools))
 
                 st, mode_res = _req(f"{base}/api/tools/jackhmmer/mode", "POST", {"mode": "local"})
@@ -81,7 +81,7 @@ class ServerTests(unittest.TestCase):
 
                 st, presets = _req(f"{base}/api/presets")
                 self.assertEqual(st, 200)
-                self.assertEqual(len(presets), 9)
+                self.assertEqual(len(presets), 7)
                 preset = presets[0]["preset"]
 
                 st, val = _req(f"{base}/api/validate", "POST", {"preset": preset})
@@ -139,7 +139,11 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(st, 500)
                 self.assertIn("boom", run_err["error"])
 
-                st, job = _req(f"{base}/api/runs/start", "POST", {"preset": preset, "dry_run": True})
+                unpaused_preset = {
+                    **preset,
+                    "nodes": [{k: v for k, v in n.items() if k != "pause_after"} for n in preset["nodes"]],
+                }
+                st, job = _req(f"{base}/api/runs/start", "POST", {"preset": unpaused_preset, "dry_run": True})
                 self.assertEqual(st, 200)
                 self.assertEqual(job["total_steps"], len(preset["nodes"]))
                 for _ in range(40):
@@ -192,6 +196,10 @@ class ServerTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 (sample_dir / "aligned.fasta").write_text(">a\nMKT\n>b\nMKA\n", encoding="utf-8")
+                (sample_dir / "fastp_report.html").write_text(
+                    "<html><body><h1>fastp QC report</h1></body></html>",
+                    encoding="utf-8",
+                )
                 import struct, zlib
                 ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
                 idat = zlib.compress(b"\x00\x10\x20\x30\xff")
@@ -245,6 +253,15 @@ class ServerTests(unittest.TestCase):
                     self.assertIn("/api/assets/3Dmol-min.js", html_doc)
                     self.assertIn("Pose 1 (-8.4 kcal/mol)", html_doc)
                     self.assertIn("Pose 2 (-7.6 kcal/mol)", html_doc)
+
+                with urllib.request.urlopen(
+                    f"{base}/api/runs/html?run=20261125T160000Z_demo&path=fetch_enzyme/fastp_report.html",
+                    timeout=5,
+                ) as rep_resp:
+                    rep_html = rep_resp.read().decode("utf-8")
+                    self.assertEqual(rep_resp.status, 200)
+                    self.assertIn("text/html", rep_resp.headers.get("Content-Type", ""))
+                    self.assertIn("fastp QC report", rep_html)
 
                 import base64
                 data_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")

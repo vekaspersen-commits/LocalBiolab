@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -53,6 +54,46 @@ class ExecutionError(RuntimeError):
     """Raised when a local command or online adapter fails at runtime."""
 
 
+class RunCancelledError(ExecutionError):
+    """Raised when the user cancels/stops an active pipeline run."""
+
+
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    """Terminate an active tool subprocess and its child process group cleanly, escalating to kill."""
+    if proc.poll() is not None:
+        return
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.terminate()
+            except OSError:
+                return
+    else:
+        try:
+            proc.terminate()
+        except OSError:
+            return
+
+    def _force_kill_after_grace() -> None:
+        try:
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            if os.name != "nt":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    return
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    threading.Thread(target=_force_kill_after_grace, daemon=True).start()
+
+
 class RunController:
     """Thread-safe pause, resume (with updated downstream preset), and cancel controller."""
 
@@ -62,6 +103,7 @@ class RunController:
         self._pause_requested = False
         self._cancel_requested = False
         self._updated_preset: dict[str, Any] | None = None
+        self._active_proc: subprocess.Popen[str] | None = None
 
     @property
     def pause_requested(self) -> bool:
@@ -83,11 +125,32 @@ class RunController:
             self._updated_preset = copy.deepcopy(updated_preset) if updated_preset is not None else None
             self._resume_event.set()
 
+    def register_process(self, proc: subprocess.Popen[str]) -> bool:
+        """Track active child process; returns False and terminates it if cancel was already requested."""
+        with self._lock:
+            if self._cancel_requested:
+                already_cancelled = True
+            else:
+                self._active_proc = proc
+                already_cancelled = False
+        if already_cancelled:
+            _terminate_process_group(proc)
+            return False
+        return True
+
+    def unregister_process(self, proc: subprocess.Popen[str]) -> None:
+        with self._lock:
+            if self._active_proc is proc:
+                self._active_proc = None
+
     def request_cancel(self) -> None:
         with self._lock:
             self._cancel_requested = True
             self._pause_requested = False
             self._resume_event.set()
+            proc = self._active_proc
+        if proc is not None:
+            _terminate_process_group(proc)
 
     def prepare_pause(self) -> None:
         with self._lock:
@@ -176,8 +239,11 @@ def execute_node(
     work_dir: Path,
     dry_run: bool = False,
     on_detail: Callable[[str], None] | None = None,
+    controller: RunController | None = None,
 ) -> dict[str, Any]:
     """Execute a single tool node in local or online mode and verify declared outputs."""
+    if controller is not None and controller.cancel_requested:
+        raise RunCancelledError("Pipeline stopped by user.")
     work_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
 
@@ -207,18 +273,45 @@ def execute_node(
         if on_detail is not None:
             on_detail(f"Running {plugin.name} ({cpu_cores} core{'s' if cpu_cores != 1 else ''})...")
         child_env = os.environ.copy()
+        repo_root_str = str(Path(__file__).resolve().parent.parent)
+        existing_py = child_env.get("PYTHONPATH", "")
+        child_env["PYTHONPATH"] = (
+            f"{repo_root_str}{os.pathsep}{existing_py}" if existing_py else repo_root_str
+        )
         child_env["LOCALBIOLAB_CPU_CORES"] = str(cpu_cores)
         max_ram_gb = env_manager.get_default_ram_gb()
         if max_ram_gb is not None:
             child_env["LOCALBIOLAB_MAX_RAM_GB"] = f"{max_ram_gb:.2f}"
-        res = subprocess.run(wrapped_cmd, shell=False, capture_output=True, text=True, env=child_env)
-        if res.returncode != 0:
+        proc = subprocess.Popen(
+            wrapped_cmd,
+            shell=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=child_env,
+            start_new_session=(os.name != "nt"),
+        )
+        if controller is not None and not controller.register_process(proc):
+            try:
+                proc.communicate(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+            raise RunCancelledError("Pipeline stopped by user.")
+        try:
+            stdout_text, stderr_text = proc.communicate()
+        finally:
+            if controller is not None:
+                controller.unregister_process(proc)
+        if controller is not None and controller.cancel_requested:
+            raise RunCancelledError("Pipeline stopped by user.")
+        if proc.returncode != 0:
             raise ExecutionError(
-                f"Tool '{plugin.id}' failed (exit {res.returncode}): {res.stderr.strip()}"
+                f"Tool '{plugin.id}' failed (exit {proc.returncode}): {stderr_text.strip()}"
             )
         stdout_to = local_cfg.get("stdout_to")
         if stdout_to:
-            outputs[stdout_to].write_text(res.stdout, encoding="utf-8")
+            outputs[stdout_to].write_text(stdout_text, encoding="utf-8")
         record: dict[str, Any] = {
             "mode": "local",
             "command": wrapped_cmd,
@@ -246,12 +339,21 @@ def execute_node(
                     "work_dir": work_dir,
                     "tool_id": plugin.id,
                     "progress": on_detail,
+                    "is_cancelled": (lambda: bool(controller and controller.cancel_requested)),
                 },
             )
-        except ExecutionError:
+        except RunCancelledError:
+            raise
+        except ExecutionError as exc:
+            if controller is not None and controller.cancel_requested:
+                raise RunCancelledError("Pipeline stopped by user.") from exc
             raise
         except Exception as exc:
+            if controller is not None and controller.cancel_requested:
+                raise RunCancelledError("Pipeline stopped by user.") from exc
             raise ExecutionError(f"Tool '{plugin.id}' failed: {exc}") from exc
+        if controller is not None and controller.cancel_requested:
+            raise RunCancelledError("Pipeline stopped by user.")
         record = {
             "mode": "online",
             "provider": online_cfg["provider"],
@@ -399,7 +501,16 @@ def run_preset(
                 work_dir=work_dir,
                 dry_run=dry_run,
                 on_detail=_detail_cb if on_progress is not None else None,
+                controller=controller,
             )
+        except RunCancelledError:
+            node_states[nid] = "cancelled"
+            for rem in order[idx + 1 :]:
+                if node_states.get(rem) == "queued":
+                    node_states[rem] = "cancelled"
+            manifest = _write_manifest("cancelled")
+            _emit("cancelled", completed, None, None, f"Pipeline stopped after {completed}/{total} step(s).")
+            return manifest
         except Exception as exc:
             node_states[nid] = "failed"
             _write_manifest("failed")

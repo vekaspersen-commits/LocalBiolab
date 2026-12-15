@@ -20,6 +20,7 @@ def main() -> None:
     parser.add_argument("--r1", required=True)
     parser.add_argument("--r2", default="")
     parser.add_argument("--transcriptome", required=True)
+    parser.add_argument("--cohort-counts", default="")
     parser.add_argument("--quant-out", required=True)
     parser.add_argument("--counts-out", required=True)
     parser.add_argument("--summary-out", required=True)
@@ -94,13 +95,29 @@ def main() -> None:
         df_norm = df_norm.sort_values("tpm", ascending=False).reset_index(drop=True)
         df_norm.to_csv(args.quant_out, sep="\t", index=False)
 
-        counts_df = pd.DataFrame(
-            {
-                "gene": df_norm["transcript"],
-                sample_name: df_norm["num_reads"].round().astype(int),
-            }
-        )
-        counts_df.to_csv(args.counts_out, sep="\t", index=False)
+        count_map = {
+            str(row["transcript"]).split("|")[0].strip(): int(round(float(row["num_reads"])))
+            for _, row in df_norm.iterrows()
+        }
+        cohort_raw = args.cohort_counts.strip()
+        cohort_path = Path(cohort_raw).resolve() if (cohort_raw and Path(cohort_raw).is_file()) else None
+        if cohort_path is not None:
+            sep = "," if cohort_path.suffix.lower() == ".csv" else "\t"
+            cohort_df = pd.read_csv(cohort_path, sep=sep)
+            gene_col = cohort_df.columns[0]
+            cohort_df[sample_name] = [
+                count_map.get(str(g).strip(), 0) for g in cohort_df[gene_col]
+            ]
+            out_sep = "," if Path(args.counts_out).suffix.lower() == ".csv" else "\t"
+            cohort_df.to_csv(args.counts_out, sep=out_sep, index=False)
+        else:
+            counts_df = pd.DataFrame(
+                {
+                    "gene": df_norm["transcript"],
+                    sample_name: df_norm["num_reads"].round().astype(int),
+                }
+            )
+            counts_df.to_csv(args.counts_out, sep="\t", index=False)
 
         meta_path = quant_dir / "aux_info" / "meta_info.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}

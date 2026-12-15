@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import copy
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,11 +16,11 @@ from localbiolab.compiler import GraphValidationError, compile_script, load_pres
 from localbiolab.env_manager import EnvManager
 from localbiolab.hardware import HostHardware, check_requirements, clamp_cpu_cores, detect_hardware
 from localbiolab.registry import ToolRegistry
-from localbiolab.runner import render_command, run_preset
+from localbiolab.runner import RunController, render_command, run_preset
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT / "tools"
-PRESET_PATH = ROOT / "presets" / "quickstart-structure-repair-qc.localbiolab.yaml"
+PRESET_PATH = ROOT / "presets" / "flagship-1-enzyme-engineering.localbiolab.yaml"
 
 
 class CompilerAndRunnerTests(unittest.TestCase):
@@ -27,18 +30,18 @@ class CompilerAndRunnerTests(unittest.TestCase):
 
     def test_validates_and_compiles_starter_preset(self) -> None:
         order = validate_graph(self.preset, self.registry)
-        self.assertEqual(len(order), 11)
-        self.assertLess(order.index("fetch_pdb_ubq"), order.index("repair_pdb"))
-        self.assertLess(order.index("repair_pdb"), order.index("relax_structure"))
-        self.assertLess(order.index("relax_structure"), order.index("assign_dssp"))
-        self.assertLess(order.index("relax_structure"), order.index("compute_sasa"))
-        self.assertLess(order.index("relax_structure"), order.index("check_ramachandran"))
+        self.assertEqual(len(order), 19)
+        self.assertLess(order.index("fetch_enzyme"), order.index("repair_structure"))
+        self.assertLess(order.index("repair_structure"), order.index("relax_structure"))
+        self.assertLess(order.index("relax_structure"), order.index("predict_pka"))
+        self.assertLess(order.index("relax_structure"), order.index("calc_coevolution"))
+        self.assertLess(order.index("calc_coevolution"), order.index("scan_stability_ddg"))
         with tempfile.TemporaryDirectory() as tmp:
             out_py = Path(tmp) / "pipeline.py"
             source = compile_script(self.preset, self.registry, output_path=out_py)
             self.assertTrue(out_py.is_file())
             compile(source, str(out_py), "exec")
-            self.assertIn("Quick Start: AlphaFold vs Experimental Structure Repair, Relax & Homology QC", source)
+            self.assertIn("1. Enzyme Engineering: Evolution-Guided Stabilization & Cloning (1LYZ)", source)
 
     def test_rejects_cycle_and_incompatible_edge(self) -> None:
         cyclic = copy.deepcopy(self.preset)
@@ -46,7 +49,7 @@ class CompilerAndRunnerTests(unittest.TestCase):
             {
                 "from_node": "relax_structure",
                 "from_port": "relaxed_pdb",
-                "to_node": "repair_pdb",
+                "to_node": "repair_structure",
                 "to_port": "structure",
             }
         )
@@ -151,13 +154,76 @@ class CompilerAndRunnerTests(unittest.TestCase):
             hw = HostHardware("Linux", False, 4, 8.0, 50.0, None, 0.0, "micromamba", "/usr/bin/micromamba")
             em = EnvManager(env_root=tmp_path / "envs", state_path=tmp_path / "state.json", hw=hw)
 
-            fake_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout=">a\nMKT\n>b\nMKA\n", stderr="")
-            with patch("localbiolab.runner.subprocess.run", return_value=fake_proc) as mock_run:
+            class _FakePopen:
+                pid = 99999
+                returncode = 0
+
+                def poll(self):
+                    return 0
+
+                def communicate(self, timeout=None):
+                    return (">a\nMKT\n>b\nMKA\n", "")
+
+            with patch("localbiolab.runner.subprocess.Popen", return_value=_FakePopen()) as mock_popen:
                 manifest = run_preset(mini_preset, self.registry, em, tmp_path / "run", dry_run=False)
-                self.assertFalse(mock_run.call_args.kwargs["shell"])
+                self.assertFalse(mock_popen.call_args.kwargs["shell"])
                 out_file = Path(manifest["outputs"]["align"]["alignment"])
                 self.assertEqual(out_file.read_text(encoding="utf-8"), ">a\nMKT\n>b\nMKA\n")
                 self.assertEqual(mafft.id, "mafft-align")
+
+    def test_cancel_terminates_active_subprocess_immediately(self) -> None:
+        mini_preset = {
+            "schema_version": "1.0",
+            "metadata": {"name": "Slow Step", "description": "Test immediate Stop cancellation"},
+            "nodes": [
+                {
+                    "id": "align",
+                    "tool_id": "mafft-align",
+                    "mode": "local",
+                    "cpu_cores": 2,
+                    "inputs": {"sequences": str(ROOT / "tests" / "__init__.py")},
+                }
+            ],
+            "edges": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            seq_file = tmp_path / "in.fasta"
+            seq_file.write_text(">a\nMKT\n>b\nMKA\n", encoding="utf-8")
+            mini_preset["nodes"][0]["inputs"]["sequences"] = str(seq_file)
+
+            hw = HostHardware("Linux", False, 4, 8.0, 50.0, None, 0.0, "pixi", "/usr/bin/pixi")
+            em = EnvManager(env_root=tmp_path / "envs", state_path=tmp_path / "state.json", hw=hw)
+            controller = RunController()
+            events: list[dict] = []
+
+            def _cancel_soon() -> None:
+                time.sleep(0.3)
+                controller.request_cancel()
+
+            canceller = threading.Thread(target=_cancel_soon, daemon=True)
+            canceller.start()
+            t0 = time.monotonic()
+            with patch.object(
+                em,
+                "build_run_command",
+                return_value=[sys.executable, "-c", "import time; time.sleep(30)"],
+            ):
+                manifest = run_preset(
+                    mini_preset,
+                    self.registry,
+                    em,
+                    tmp_path / "run",
+                    dry_run=False,
+                    on_progress=events.append,
+                    controller=controller,
+                )
+            elapsed = time.monotonic() - t0
+            canceller.join(timeout=1.0)
+            self.assertLess(elapsed, 5.0)
+            self.assertEqual(manifest["status"], "cancelled")
+            self.assertEqual(events[-1]["state"], "cancelled")
+            self.assertEqual(events[-1]["node_states"]["align"], "cancelled")
 
 
 if __name__ == "__main__":

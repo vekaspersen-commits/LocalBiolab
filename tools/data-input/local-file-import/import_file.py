@@ -9,9 +9,11 @@ import os
 import re
 import shutil
 import sys
+import tarfile
 from pathlib import Path
 
 FILE_TYPE_TO_PORT: dict[str, str] = {
+    "auto": "bio.any",
     "table_tsv": "table.tsv",
     "table_csv": "table.csv",
     "protein_fasta": "sequence.protein.fasta",
@@ -25,16 +27,24 @@ FILE_TYPE_TO_PORT: dict[str, str] = {
     "ligand_sdf": "ligand.sdf",
     "ligand_mol2": "ligand.mol2",
     "ligand_pdbqt": "ligand.pdbqt",
+    "md_ligand_bundle": "md.ligand_bundle",
+    "md_system_bundle": "md.system_bundle",
+    "md_trajectory_bundle": "md.trajectory_bundle",
     "profile_hmm": "profile.hmm",
     "reads_fastq": "reads.fastq",
     "reads_sam": "reads.sam",
     "reads_bam": "reads.bam",
     "variants_vcf": "variants.vcf",
     "report_json": "report.json",
+    "report_html": "report.html",
     "image_png": "image.png",
 }
 
 _WIN_DRIVE_RE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
+_WSL_UNC_RE = re.compile(
+    r"^(?:\\\\|//)(?:wsl\.localhost|wsl\$)[\\/][^\\/]+(?:[\\/](.*))?$",
+    re.IGNORECASE,
+)
 _MNT_DRIVE_RE = re.compile(r"^/mnt/([a-zA-Z])(?:/(.*))?$")
 _DNA_CHARS = set("ACGUTNacgutn")
 
@@ -56,6 +66,10 @@ def translate_path_for_host(raw: str, is_windows: bool | None = None) -> str:
         return ""
     target_windows = (os.name == "nt") if is_windows is None else is_windows
     if not target_windows:
+        m_wsl = _WSL_UNC_RE.match(cleaned)
+        if m_wsl:
+            rest = (m_wsl.group(1) or "").replace("\\", "/").lstrip("/")
+            return f"/{rest}" if rest else "/"
         m = _WIN_DRIVE_RE.match(cleaned)
         if m:
             drive = m.group(1).lower()
@@ -157,6 +171,16 @@ def detect_bio_file_type_from_bytes(filename: str, head: bytes) -> str:
         return "variants_vcf"
     if ext == ".sam":
         return "reads_sam"
+    if lower_name.endswith((".tar.gz", ".tgz")):
+        if "traj" in lower_name or "md_" in lower_name:
+            return "md_trajectory_bundle"
+        if "system" in lower_name or "solv" in lower_name:
+            return "md_system_bundle"
+        if "lig" in lower_name:
+            return "md_ligand_bundle"
+        return "md_trajectory_bundle"
+    if ext in {".html", ".htm"}:
+        return "report_html"
 
     text = head.decode("utf-8", errors="replace")
     stripped = text.lstrip()
@@ -221,7 +245,20 @@ def detect_bio_file_type_from_bytes(filename: str, head: bytes) -> str:
 
 
 def detect_bio_file_type(path: Path) -> str:
-    """Read up to 32 KB from path and classify its LocalBiolab file_type."""
+    """Read up to 32 KB (or tar member names) from path and classify its LocalBiolab file_type."""
+    lower_name = path.name.lower()
+    if lower_name.endswith((".tar.gz", ".tgz")):
+        try:
+            with tarfile.open(path, "r:*") as tf:
+                names = {Path(m.name).name.lower() for m in tf.getmembers()}
+            if "traj_bundle_meta.json" in names or any(n.endswith((".xtc", ".trr")) for n in names):
+                return "md_trajectory_bundle"
+            if "system_meta.json" in names or "topol.top" in names or any(n.endswith(".tpr") for n in names):
+                return "md_system_bundle"
+            if "ligand.itp" in names or "ligand_atomtypes.itp" in names or "ligand.gro" in names:
+                return "md_ligand_bundle"
+        except Exception:
+            pass
     with path.open("rb") as fh:
         head = fh.read(32768)
     return detect_bio_file_type_from_bytes(path.name, head)
@@ -229,7 +266,10 @@ def detect_bio_file_type(path: Path) -> str:
 
 def _count_text_stats(path: Path, file_type: str) -> tuple[int | None, int | None]:
     """Return (line_count, record_count) for text-based biological formats."""
-    if file_type in {"image_png", "reads_bam"} or path.suffix.lower() in {".gz", ".bcf", ".bam"}:
+    if (
+        file_type in {"image_png", "reads_bam", "md_ligand_bundle", "md_system_bundle", "md_trajectory_bundle"}
+        or path.suffix.lower() in {".gz", ".tgz", ".bcf", ".bam"}
+    ):
         return None, None
     line_count = 0
     record_count = 0
@@ -270,7 +310,7 @@ def run_import(
     if selected_file_type not in FILE_TYPE_TO_PORT:
         raise ValueError(f"Unsupported file_type '{selected_file_type}'.")
 
-    effective_type = detected_type if auto_detect else selected_file_type
+    effective_type = detected_type if (auto_detect or selected_file_type == "auto") else selected_file_type
     port_type = FILE_TYPE_TO_PORT[effective_type]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -279,7 +319,7 @@ def run_import(
 
     line_count, record_count = _count_text_stats(src_path, effective_type)
     warning: str | None = None
-    if detected_type != selected_file_type:
+    if selected_file_type != "auto" and detected_type != selected_file_type:
         if auto_detect:
             warning = (
                 f"Auto-detected '{detected_type}' ({FILE_TYPE_TO_PORT[detected_type]}), "

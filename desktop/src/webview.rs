@@ -189,13 +189,56 @@ impl StructureWebView {
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
-        _egui_ctx: &egui::Context,
+        egui_ctx: &egui::Context,
         frame: Option<&eframe::Frame>,
         rect: egui::Rect,
         viewport_rect: egui::Rect,
         pixels_per_point: f32,
         run_id: &str,
         rel_path: &str,
+        is_dark: bool,
+        popup_open: bool,
+    ) -> WebViewSlot {
+        let theme_q = if is_dark { "dark" } else { "light" };
+        let url = format!(
+            "{VIEWER_BASE_URL}?run={}&path={}&theme={theme_q}",
+            percent_encode(run_id),
+            percent_encode(rel_path),
+        );
+        self.show_url(egui_ctx, frame, rect, viewport_rect, pixels_per_point, &url, is_dark, popup_open)
+    }
+
+    /// Render a saved HTML report (e.g., fastp_report.html) inside the embedded child WebView.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_html_report(
+        &mut self,
+        egui_ctx: &egui::Context,
+        frame: Option<&eframe::Frame>,
+        rect: egui::Rect,
+        viewport_rect: egui::Rect,
+        pixels_per_point: f32,
+        run_id: &str,
+        rel_path: &str,
+        is_dark: bool,
+        popup_open: bool,
+    ) -> WebViewSlot {
+        let url = format!(
+            "http://127.0.0.1:8765/api/runs/html?run={}&path={}",
+            percent_encode(run_id),
+            percent_encode(rel_path),
+        );
+        self.show_url(egui_ctx, frame, rect, viewport_rect, pixels_per_point, &url, is_dark, popup_open)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_url(
+        &mut self,
+        _egui_ctx: &egui::Context,
+        frame: Option<&eframe::Frame>,
+        rect: egui::Rect,
+        viewport_rect: egui::Rect,
+        pixels_per_point: f32,
+        url_str: &str,
         is_dark: bool,
         popup_open: bool,
     ) -> WebViewSlot {
@@ -219,12 +262,7 @@ impl StructureWebView {
         };
 
         let (px, py, pw, ph) = cur_bounds;
-        let theme_q = if is_dark { "dark" } else { "light" };
-        let url = format!(
-            "{VIEWER_BASE_URL}?run={}&path={}&theme={theme_q}",
-            percent_encode(run_id),
-            percent_encode(rel_path),
-        );
+        let url = url_str.to_string();
 
         #[cfg(target_os = "windows")]
         if self.parent_hwnd.is_none() {

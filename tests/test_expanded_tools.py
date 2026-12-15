@@ -39,14 +39,14 @@ class ExpandedToolsTests(unittest.TestCase):
             counts,
             {
                 "data-input": 6,
-                "dna-cloning": 12,
+                "dna-cloning": 16,
                 "sequence-qc": 4,
-                "genomics-ngs": 6,
+                "genomics-ngs": 7,
                 "homology": 6,
                 "alignment": 4,
-                "analysis": 12,
-                "structure": 15,
-                "protein-design": 7,
+                "analysis": 11,
+                "structure": 16,
+                "protein-design": 10,
                 "docking": 8,
             },
         )
@@ -178,7 +178,7 @@ class ExpandedToolsTests(unittest.TestCase):
         self.assertEqual(h_cmd[h_cmd.index("--threads") + 1], "6")
         self.assertIn("--targets=", h_cmd)
 
-        logo_mod = _load_mod("logo_mod", self.registry.get("msa-consensus-logo").directory / "logo.py")
+        logo_mod = _load_mod("logo_mod", self.registry.get("shannon-entropy").directory / "analyze.py")
         cons, cols, is_dna = logo_mod.analyze_consensus([("s1", "MKT-"), ("s2", "MKT-"), ("s3", "MRTV")], threshold=0.6)
         self.assertFalse(is_dna)
         self.assertEqual(cons, "MKT")

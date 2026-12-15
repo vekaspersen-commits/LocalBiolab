@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import matplotlib
 matplotlib.use("Agg")
@@ -12,6 +17,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.optimize import curve_fit
+
+from localbiolab.pubplot import apply_publication_style, save_publication_figure
 
 
 def _mm_model(s: np.ndarray, vmax: float, km: float) -> np.ndarray:
@@ -113,15 +120,26 @@ def main() -> int:
         x_col = num_cols[0]
     y_cols = [c for c in num_cols if c != x_col]
 
-    for p in (args.params_out, args.plot_out, args.summary_out):
+    plot_p = Path(args.plot_out).resolve()
+    for p in (args.params_out, plot_p, args.summary_out):
         Path(p).resolve().parent.mkdir(parents=True, exist_ok=True)
 
-    plt.style.use("seaborn-v0_8-whitegrid")
-    fig, ax = plt.subplots(figsize=(8.6, 5.4), dpi=140)
-    palette = ["#2563EB", "#EF4444", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899"]
+    apply_publication_style(despine=True, grid_axis="both")
+    is_mm = args.model == "michaelis_menten"
+    if is_mm:
+        fig, (ax, ax_lb) = plt.subplots(1, 2, figsize=(11.4, 5.0), dpi=300, facecolor="#FFFFFF")
+        apply_publication_style(despine=True, grid_axis="both", ax=ax)
+        apply_publication_style(despine=True, grid_axis="both", ax=ax_lb)
+    else:
+        fig, ax = plt.subplots(figsize=(8.6, 5.2), dpi=300, facecolor="#FFFFFF")
+        apply_publication_style(despine=True, grid_axis="both", ax=ax)
+        ax_lb = None
 
+    palette = ["#2563EB", "#DC2626", "#059669", "#D97706", "#7C3AED", "#DB2777"]
     tsv_rows = []
     fit_summaries = []
+    raw_rows = []
+    curve_rows = []
     x_all = df[x_col].dropna().to_numpy(dtype=float)
     x_grid = np.linspace(float(np.min(x_all)), float(np.max(x_all)), 200)
 
@@ -131,21 +149,91 @@ def main() -> int:
         y_arr = sub[yc].to_numpy(dtype=float)
         res = _fit_series(x_arr, y_arr, args.model)
         col = palette[idx % len(palette)]
-        ax.scatter(x_arr, y_arr, s=42, color=col, alpha=0.85, label=f"{yc} data")
-        ax.plot(x_grid, res["fn"](x_grid), color=col, lw=2.0, label=f"{yc} fit (R2={res['r2']:.3f})")
+        y_fit_grid = res["fn"](x_grid)
+        ax.scatter(x_arr, y_arr, s=48, color=col, alpha=0.88, edgecolors="#FFFFFF", linewidths=0.6, label=f"{yc} data", zorder=4)
+        ax.plot(x_grid, y_fit_grid, color=col, lw=2.0, label=f"{yc} fit ($R^2$={res['r2']:.3f})", zorder=3)
+        if is_mm and ax_lb is not None:
+            vmax_v, km_v = res["params"]["Vmax"], res["params"]["Km"]
+            ax.axhline(vmax_v, color=col, ls=":", lw=1.0, alpha=0.65)
+            ax.axvline(km_v, color=col, ls="--", lw=1.0, alpha=0.65)
+            pos_mask = (x_arr > 0) & (y_arr > 0)
+            if np.any(pos_mask):
+                inv_x = 1.0 / x_arr[pos_mask]
+                inv_y = 1.0 / y_arr[pos_mask]
+                ax_lb.scatter(inv_x, inv_y, s=42, color=col, alpha=0.88, edgecolors="#FFFFFF", linewidths=0.5, label=yc, zorder=4)
+                xg_lb = np.linspace(0.0, float(np.max(inv_x)) * 1.1, 80)
+                ax_lb.plot(xg_lb, (km_v / max(vmax_v, 1e-12)) * xg_lb + (1.0 / max(vmax_v, 1e-12)), color=col, lw=1.6, zorder=3)
+
+        for xv, yv in zip(x_arr, y_arr):
+            raw_rows.append({"series": yc, "x": float(xv), "y": float(yv)})
+        for xv, yv in zip(x_grid, y_fit_grid):
+            curve_rows.append({"series": yc, "x": float(xv), "y_fit": float(yv)})
         row = {"series": yc, "model": args.model, "r_squared": res["r2"], **res["params"], **res["errors"]}
         tsv_rows.append(row)
         fit_summaries.append(row)
 
     pd.DataFrame(tsv_rows).to_csv(args.params_out, sep="\t", index=False)
+    pd.DataFrame(raw_rows).to_csv(plot_p.parent / "kinetics_data.tsv", sep="\t", index=False)
+    pd.DataFrame(curve_rows).to_csv(plot_p.parent / "kinetics_curves.tsv", sep="\t", index=False)
 
-    ax.set_xlabel(args.x_label)
-    ax.set_ylabel(args.y_label)
-    ax.set_title(args.title)
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(args.plot_out)
-    plt.close(fig)
+    ax.set_xlabel(args.x_label, fontsize=11.0, fontweight="bold")
+    ax.set_ylabel(args.y_label, fontsize=11.0, fontweight="bold")
+    ax.set_title(args.title, fontsize=12.0, fontweight="bold", pad=10)
+    ax.legend(frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.4)
+
+    if ax_lb is not None:
+        ax_lb.set_xlabel("1 / [S]", fontsize=11.0, fontweight="bold")
+        ax_lb.set_ylabel("1 / v0", fontsize=11.0, fontweight="bold")
+        ax_lb.set_title("Lineweaver-Burk Double-Reciprocal Diagnostic", fontsize=11.5, fontweight="bold", pad=10)
+        ax_lb.legend(frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.4)
+
+    kin_script = f'''#!/usr/bin/env python3
+"""Standalone reproduction script for Enzyme Kinetics / Dose-Response Curve Fitting."""
+from pathlib import Path
+import matplotlib.pyplot as plt
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+raw_df = pd.read_csv(HERE / "kinetics_data.tsv", sep="\\t")
+curve_df = pd.read_csv(HERE / "kinetics_curves.tsv", sep="\\t")
+params_df = pd.read_csv(HERE / {Path(args.params_out).name!r}, sep="\\t")
+
+plt.rcParams.update({{"figure.dpi": 300, "savefig.dpi": 300, "font.family": "sans-serif", "svg.fonttype": "none"}})
+is_mm = {is_mm!r}
+fig, axes = plt.subplots(1, 2 if is_mm else 1, figsize=(11.4 if is_mm else 8.6, 5.0), dpi=300, facecolor="#FFFFFF")
+ax = axes[0] if is_mm else axes
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+ax.grid(True, color="#E2E8F0", lw=0.65, zorder=0)
+
+palette = ["#2563EB", "#DC2626", "#059669", "#D97706", "#7C3AED", "#DB2777"]
+for i, (_, pr) in enumerate(params_df.iterrows()):
+    s = pr["series"]
+    col = palette[i % len(palette)]
+    sub_r = raw_df[raw_df["series"] == s]
+    sub_c = curve_df[curve_df["series"] == s]
+    ax.scatter(sub_r["x"], sub_r["y"], s=48, color=col, edgecolors="#FFFFFF", linewidths=0.6, label=f"{{s}} data", zorder=4)
+    ax.plot(sub_c["x"], sub_c["y_fit"], color=col, lw=2.0, label=f"{{s}} fit (R2={{pr['r_squared']:.3f}})", zorder=3)
+    if is_mm:
+        ax_lb = axes[1]
+        ax_lb.spines["top"].set_visible(False)
+        ax_lb.spines["right"].set_visible(False)
+        ax_lb.grid(True, color="#E2E8F0", lw=0.65, zorder=0)
+        pos = sub_r[(sub_r["x"] > 0) & (sub_r["y"] > 0)]
+        if len(pos):
+            ax_lb.scatter(1.0 / pos["x"], 1.0 / pos["y"], s=42, color=col, edgecolors="#FFFFFF", label=s)
+        ax_lb.set_xlabel("1 / [S]", fontsize=11.0, fontweight="bold")
+        ax_lb.set_ylabel("1 / v0", fontsize=11.0, fontweight="bold")
+        ax_lb.set_title("Lineweaver-Burk Diagnostic", fontsize=11.5, fontweight="bold")
+
+ax.set_xlabel({args.x_label!r}, fontsize=11.0, fontweight="bold")
+ax.set_ylabel({args.y_label!r}, fontsize=11.0, fontweight="bold")
+ax.set_title({args.title!r}, fontsize=12.0, fontweight="bold")
+ax.legend(frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.4)
+fig.savefig(HERE / {plot_p.name!r}, dpi=300, facecolor="#FFFFFF", bbox_inches="tight")
+fig.savefig(HERE / {plot_p.with_suffix(".svg").name!r}, facecolor="#FFFFFF", bbox_inches="tight")
+'''
+    save_publication_figure(fig, plot_p, script_code=kin_script, close=True)
 
     summary = {
         "model_type": args.model,

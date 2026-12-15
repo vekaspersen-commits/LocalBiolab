@@ -158,7 +158,7 @@ def main() -> int:
     parser.add_argument("--num-designs", type=int, default=2)
     parser.add_argument("--diffuser-t", type=int, default=50)
     parser.add_argument("--deterministic", default="true")
-    parser.add_argument("--compute-device", default="auto", choices=["auto", "gpu", "cpu"])
+    parser.add_argument("--compute-device", default="gpu", choices=["gpu", "auto", "cpu"])
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
@@ -210,10 +210,21 @@ def main() -> int:
             f"inference.ckpt_path={weights_path}",
         ]
 
-        actual_device = "cpu" if args.compute_device == "cpu" else "auto"
+        actual_device = "cpu" if args.compute_device == "cpu" else "gpu"
         res = subprocess.run(cmd, cwd=repo_dir, env=env, capture_output=True, text=True)
-        if res.returncode != 0 and args.compute_device == "auto":
-            # Retry on CPU if CUDA kernel/VRAM failed on host
+        err_lower = f"{res.stderr}\n{res.stdout}".lower()
+        gpu_err = any(
+            tok in err_lower
+            for tok in ("cuda", "no kernel image", "not compatible", "cublas", "cudnn", "out of memory")
+        )
+        if res.returncode != 0 and (args.compute_device == "auto" or (args.compute_device == "gpu" and gpu_err)):
+            # Retry on CPU if CUDA kernel/VRAM/architecture (e.g. Blackwell sm_120 on PyTorch 2.2) failed
+            print(
+                "[rfdiffusion-aa] GPU/CUDA unavailable or unsupported on host "
+                "(PyTorch 2.2 lacks Blackwell sm_120 kernels); falling back to CPU — "
+                "consider lowering diffusion_steps (15-25) and num_designs (1) for faster CPU runs.",
+                file=sys.stderr,
+            )
             env_cpu = dict(env)
             env_cpu["CUDA_VISIBLE_DEVICES"] = ""
             res_cpu = subprocess.run(cmd, cwd=repo_dir, env=env_cpu, capture_output=True, text=True)
@@ -222,8 +233,8 @@ def main() -> int:
                 actual_device = "cpu (fallback)"
             else:
                 raise RuntimeError(
-                    f"RFdiffusionAA failed on both auto and CPU fallback.\n"
-                    f"AUTO STDERR:\n{res.stderr}\nCPU STDERR:\n{res_cpu.stderr}"
+                    f"RFdiffusionAA failed on both GPU and CPU fallback.\n"
+                    f"GPU STDERR:\n{res.stderr}\nCPU STDERR:\n{res_cpu.stderr}"
                 )
         elif res.returncode != 0:
             raise RuntimeError(
