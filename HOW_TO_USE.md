@@ -6,8 +6,8 @@ LocalBiolab is a local-first desktop workbench for building, running, inspecting
 
 ## 1. Installation & First-Run Setup
 
-### Windows (`LocalBiolab-Setup-0.1.0.exe`)
-1. Run `LocalBiolab-Setup-0.1.0.exe` and follow the wizard.
+### Windows (`LocalBiolab-Setup-1.0.0.exe`)
+1. Run `LocalBiolab-Setup-1.0.0.exe` and follow the wizard.
    - On the **Components** page, you can optionally check **Pre-install Tool Suites** (e.g. *All Local Tools*, *3D Structure & GROMACS MD*, *Docking & Cheminformatics*, *DNA, Cloning & SynBio*).
 2. When **LocalBiolab** launches for the first time, it checks WSL2 and provisions an isolated `LocalBiolab` Linux environment with Python 3 and Pixi.
 3. If you checked tool suites during setup (or click **Set Up / Pre-install Tools** in the launcher), you can review, select all, or uncheck individual tools before installing them in one batch. You can always skip and install tools later inside the app.
