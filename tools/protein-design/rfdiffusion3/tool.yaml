@@ -15,6 +15,11 @@ ports:
       type: structure.any
       cardinality: single
       required: false
+    - name: ligand_file
+      label: Optional Standalone Ligand (SDF / MOL2 / PDBQT)
+      type: ligand.any
+      cardinality: single
+      required: false
   outputs:
     - name: best_design_pdb
       label: Top Generated Design (PDB)
@@ -92,6 +97,7 @@ backends:
       - "python"
       - "{tool_dir}/run_rfdiffusion3.py"
       - "--input={inputs.input_structure}"
+      - "--ligand-file={inputs.ligand_file}"
       - "--best-pdb-out"
       - "{outputs.best_design_pdb}"
       - "--best-cif-out"

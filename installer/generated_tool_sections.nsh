@@ -482,6 +482,12 @@ SectionGroup "Pre-install Bioinformatics Tools (Optional)" SecToolSuites
             FileWrite $0 "rfdiffusion3$\r$\n"
             FileClose $0
         SectionEnd
+        Section /o "RFdiffusion4 All-Atom Co-Designer (RFD4-Proteina) (7000 MB + 2 GB DB)" SecTool_rfdiffusion4
+            FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
+            FileSeek $0 0 END
+            FileWrite $0 "rfdiffusion4$\r$\n"
+            FileClose $0
+        SectionEnd
         Section /o "ThermoMPNN Stability (ddG) (3200 MB + 0 GB DB)" SecTool_thermompnn
             FileOpen $0 "$INSTDIR\preinstall_selection.txt" a
             FileSeek $0 0 END

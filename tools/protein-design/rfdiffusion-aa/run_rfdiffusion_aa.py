@@ -146,9 +146,49 @@ def _score_design_pdb(pdb_path: Path) -> dict[str, int]:
     }
 
 
+def _convert_ligand_to_pdb(ligand_path: Path, out_pdb: Path, resname: str = "LIG") -> Path:
+    """Convert an SDF/MOL2/PDBQT ligand file into a clean HETATM PDB via OpenBabel."""
+    raw_clean = "".join(ch for ch in resname.strip().upper() if ch.isalnum())
+    clean_resn = "LIG" if (not raw_clean or raw_clean in ("AUTO", "NONE", "OFF", "FALSE")) else raw_clean[:3]
+    resn_field = f"{clean_resn:>3s}"
+    tmp_pdb = out_pdb.with_suffix(".raw.pdb")
+    res = subprocess.run(
+        ["obabel", str(ligand_path), "-O", str(tmp_pdb), "-d"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    src_text = tmp_pdb.read_text(encoding="utf-8", errors="ignore") if tmp_pdb.is_file() else ""
+    tmp_pdb.unlink(missing_ok=True)
+    if res.returncode != 0 or not src_text.strip():
+        src_text = ligand_path.read_text(encoding="utf-8", errors="ignore")
+
+    het_lines: list[str] = []
+    serial = 0
+    for ln in src_text.splitlines():
+        if not ln.startswith(("ATOM  ", "HETATM")) or len(ln) < 54:
+            continue
+        atom_name = ln[12:16]
+        elem = ln[76:78].strip() if len(ln) >= 78 else ""
+        if not elem or not elem.isalpha():
+            cleaned = "".join(ch for ch in atom_name if ch.isalpha())
+            elem = cleaned[:2].capitalize() if cleaned else "C"
+        if elem.upper() == "H":
+            continue
+        serial += 1
+        het_lines.append(
+            f"HETATM{serial:5d} {atom_name:<4s} {resn_field} L   1    {ln[30:54]}  1.00  0.00          {elem.upper():>2s}"
+        )
+    if not het_lines:
+        raise ValueError(f"Could not extract ligand heavy atoms from {ligand_path.name}")
+    out_pdb.write_text("\n".join(het_lines) + "\nEND\n", encoding="utf-8")
+    return out_pdb
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run RFdiffusion All-Atom pocket generation.")
-    parser.add_argument("--input-pdb", required=True)
+    parser.add_argument("--input-pdb", default="")
+    parser.add_argument("--ligand-file", default="")
     parser.add_argument("--best-out", required=True)
     parser.add_argument("--all-out", required=True)
     parser.add_argument("--table-out", required=True)
@@ -162,18 +202,17 @@ def main() -> int:
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
-    in_pdb = Path(args.input_pdb).resolve()
-    if not in_pdb.is_file():
-        raise FileNotFoundError(f"Input PDB not found: {in_pdb}")
-
     lig_code = args.ligand.strip().upper()
-    if not lig_code or lig_code == "AUTO":
-        detected = _detect_ligand_resname(in_pdb)
-        if not detected:
-            raise ValueError(
-                f"No non-water HETATM ligand found in {in_pdb.name}. Supply a complex PDB or set ligand_resname."
-            )
-        lig_code = detected
+    in_pdb_raw = args.input_pdb.strip()
+    lig_raw = args.ligand_file.strip()
+    in_pdb_src: Path | None = (
+        Path(in_pdb_raw).resolve() if (in_pdb_raw and Path(in_pdb_raw).is_file()) else None
+    )
+    lig_src: Path | None = (
+        Path(lig_raw).resolve() if (lig_raw and Path(lig_raw).is_file()) else None
+    )
+    if in_pdb_src is None and lig_src is None:
+        raise ValueError("Provide an Input Complex PDB or connect a Standalone Ligand (SDF/MOL2/PDBQT).")
 
     deterministic = str(args.deterministic).strip().lower() in ("1", "true", "yes")
     contigs_override = _format_contigs_override(args.contigs)
@@ -195,7 +234,26 @@ def main() -> int:
         env["CUDA_VISIBLE_DEVICES"] = ""
 
     with tempfile.TemporaryDirectory(prefix="rfdaa_") as tmp:
-        out_prefix = Path(tmp) / "designs" / "sample"
+        tmp_dir = Path(tmp)
+        if in_pdb_src is not None:
+            in_pdb = in_pdb_src
+        else:
+            assert lig_src is not None
+            in_pdb = _convert_ligand_to_pdb(
+                lig_src,
+                tmp_dir / "standalone_ligand.pdb",
+                resname=(lig_code if lig_code and lig_code != "AUTO" else "LIG"),
+            )
+
+        if not lig_code or lig_code == "AUTO":
+            detected = _detect_ligand_resname(in_pdb)
+            if not detected:
+                raise ValueError(
+                    f"No non-water HETATM ligand found in {in_pdb.name}. Supply a complex PDB or set ligand_resname."
+                )
+            lig_code = detected
+
+        out_prefix = tmp_dir / "designs" / "sample"
         out_prefix.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
             sys.executable,

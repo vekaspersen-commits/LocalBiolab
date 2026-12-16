@@ -11,10 +11,15 @@ description:
 ports:
   inputs:
     - name: input_pdb
-      label: Ligand / Motif Input Structure (PDB)
+      label: Optional Complex / Motif Structure (PDB)
       type: structure.pdb
       cardinality: single
-      required: true
+      required: false
+    - name: ligand_file
+      label: Optional Standalone Ligand (SDF / MOL2 / PDBQT)
+      type: ligand.any
+      cardinality: single
+      required: false
   outputs:
     - name: best_backbone
       label: Top Generated Backbone Complex (PDB)
@@ -109,8 +114,8 @@ backends:
     command:
       - "python"
       - "{tool_dir}/run_rfdiffusion_aa.py"
-      - "--input-pdb"
-      - "{inputs.input_pdb}"
+      - "--input-pdb={inputs.input_pdb}"
+      - "--ligand-file={inputs.ligand_file}"
       - "--best-out"
       - "{outputs.best_backbone}"
       - "--all-out"

@@ -72,7 +72,7 @@ class ServerTests(unittest.TestCase):
 
                 st, tools = _req(f"{base}/api/tools")
                 self.assertEqual(st, 200)
-                self.assertEqual(len(tools), 88)
+                self.assertEqual(len(tools), 89)
                 self.assertTrue(all(not t["installed"] for t in tools))
 
                 st, mode_res = _req(f"{base}/api/tools/jackhmmer/mode", "POST", {"mode": "local"})

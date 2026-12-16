@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -7,27 +7,28 @@ use std::time::Duration;
 
 use eframe::egui::{
     self, vec2, Align, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Layout, Margin,
-    RichText, Stroke, TextStyle, UiBuilder, Vec2,
+    Pos2, RichText, Stroke, TextStyle, UiBuilder, Vec2,
 };
 use egui_snarl::{
     ui::{BackgroundPattern, NodeLayout, PinPlacement, SnarlStyle, SnarlWidget, WireStyle},
-    NodeId, Snarl,
+    InPinId, NodeId, OutPinId, Snarl,
 };
 use serde_json::Value;
 
 use crate::api::{ApiClient, ApiSidecar};
 use crate::dialogs;
 use crate::graph::{
-    auto_layout_snarl, blank_new_node_parameters, duplicate_node, graph_signature,
-    load_preset_into_snarl, max_node_id_suffix, next_unique_node_id, recommended_cores,
-    snarl_to_preset, BioNode, BioViewer, CRISP_SCALE, NODE_CONTENT_WIDTH,
+    add_canvas_group, auto_layout_snarl, blank_new_node_parameters, duplicate_node, graph_signature,
+    load_preset_into_snarl_with_waypoints, max_node_id_suffix, next_unique_node_id,
+    recommended_cores, snarl_to_preset, BioNode, BioViewer, CRISP_SCALE, NODE_CONTENT_WIDTH,
 };
 use crate::icons::{self, PinLegendShape};
 use crate::models::{
-    category_display_name, category_sort_rank, format_bytes, AlignmentData, AppSettings,
-    HostHardware, Preset, PresetMetadata, PreviewStructureResponse, RunFilePreview,
-    RunHistoryEntry, RunJobStatus, RunManifest, StructureData, ToolManifest, ToolSummary,
-    UpdateCheckResponse,
+    category_display_name, category_sort_rank, draw_license_corner_triangle, format_bytes,
+    is_commercial_license, AlignmentData, AppSettings, HostHardware, Preset, PresetGroup,
+    PresetMetadata, PreviewStructureResponse, RunFilePreview, RunHistoryEntry, RunJobStatus,
+    RunManifest, StructureData, ToolManifest, ToolSummary, UpdateCheckResponse,
+    LICENSE_COLOR_ACADEMIC, LICENSE_COLOR_COMMERCIAL,
 };
 use crate::theme::{Palette, ThemeMode};
 use crate::viewers::{self, AlignmentViewState, DockingBoxSpec, StructureViewState};
@@ -265,13 +266,15 @@ pub struct LocalBiolabApp {
     selected_node: Option<NodeId>,
     next_node_counter: usize,
     dragging_palette_tool: Option<ToolSummary>,
+    wire_waypoints: HashMap<(OutPinId, InPinId), Vec<Pos2>>,
+    canvas_groups: Vec<PresetGroup>,
     undo_stack: Vec<Preset>,
     redo_stack: Vec<Preset>,
     last_undo_snapshot: Option<(String, Preset)>,
 
     show_all_descriptions: bool,
     show_inspector_help: bool,
-    expanded_tool_id: Option<String>,
+    expanded_tool_ids: HashSet<String>,
     tool_search: String,
     collapsed_categories: HashSet<String>,
     busy_tool_id: Option<String>,
@@ -725,12 +728,14 @@ impl LocalBiolabApp {
             selected_node: None,
             next_node_counter: 1,
             dragging_palette_tool: None,
+            wire_waypoints: HashMap::new(),
+            canvas_groups: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_undo_snapshot: None,
             show_all_descriptions: false,
             show_inspector_help: false,
-            expanded_tool_id: None,
+            expanded_tool_ids: HashSet::new(),
             tool_search: String::new(),
             collapsed_categories: HashSet::new(),
             busy_tool_id: None,
@@ -952,7 +957,12 @@ impl LocalBiolabApp {
     }
 
     fn spawn_save_pipeline(&self, ctx: egui::Context, choose_path: bool) {
-        let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let preset = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let client = self.client.clone();
         let tx = self.tx.clone();
         let existing_path = if choose_path {
@@ -1001,7 +1011,12 @@ impl LocalBiolabApp {
     }
 
     fn spawn_export_script(&self, ctx: egui::Context) {
-        let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let preset = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let client = self.client.clone();
         let tx = self.tx.clone();
         let default_dir = self
@@ -1432,12 +1447,15 @@ impl LocalBiolabApp {
             self.active_file_path = entry.source_path;
             self.confirm_delete_pipeline = false;
             self.pipeline_meta = entry.preset.metadata.clone();
-            self.snarl = load_preset_into_snarl(
+            let (snarl, waypoints) = load_preset_into_snarl_with_waypoints(
                 &entry.preset,
                 &self.tools,
                 self.hardware.as_ref(),
                 self.default_cpu_cores,
             );
+            self.snarl = snarl;
+            self.wire_waypoints = waypoints;
+            self.canvas_groups = entry.preset.groups;
             self.snarl_epoch += 1;
             self.next_node_counter = max_node_id_suffix(&self.snarl) + 1;
             self.selected_node = None;
@@ -1452,7 +1470,12 @@ impl LocalBiolabApp {
     fn reset_undo_history(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
-        let snap = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let snap = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let sig = serde_json::to_string(&snap).unwrap_or_default();
         self.last_undo_snapshot = Some((sig, snap));
     }
@@ -1467,7 +1490,12 @@ impl LocalBiolabApp {
         if self.is_running && !self.is_paused() {
             return;
         }
-        let cur = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let cur = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let sig = serde_json::to_string(&cur).unwrap_or_default();
         match &self.last_undo_snapshot {
             Some((prev_sig, prev_preset)) if prev_sig == &sig => {
@@ -1495,12 +1523,15 @@ impl LocalBiolabApp {
             .map(|(_, node)| (node.id.clone(), node.run_status.clone()))
             .collect();
         self.pipeline_meta = snap.metadata.clone();
-        self.snarl = load_preset_into_snarl(
+        let (snarl, waypoints) = load_preset_into_snarl_with_waypoints(
             &snap,
             &self.tools,
             self.hardware.as_ref(),
             self.default_cpu_cores,
         );
+        self.snarl = snarl;
+        self.wire_waypoints = waypoints;
+        self.canvas_groups = snap.groups;
         if self.is_running {
             let nids: Vec<NodeId> = self.snarl.node_ids().map(|(nid, _)| nid).collect();
             for nid in nids {
@@ -1514,7 +1545,12 @@ impl LocalBiolabApp {
             .next_node_counter
             .max(max_node_id_suffix(&self.snarl) + 1);
         self.selected_node = None;
-        let actual = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let actual = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let sig = serde_json::to_string(&actual).unwrap_or_default();
         self.last_undo_snapshot = Some((sig, actual));
     }
@@ -1526,7 +1562,12 @@ impl LocalBiolabApp {
         let Some(prev) = self.undo_stack.pop() else {
             return;
         };
-        let cur = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let cur = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         self.redo_stack.push(cur);
         self.apply_snapshot_preserving_run_states(prev);
     }
@@ -1538,7 +1579,12 @@ impl LocalBiolabApp {
         let Some(next) = self.redo_stack.pop() else {
             return;
         };
-        let cur = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let cur = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         self.undo_stack.push(cur);
         self.apply_snapshot_preserving_run_states(next);
     }
@@ -2519,7 +2565,12 @@ impl LocalBiolabApp {
                     .clicked()
                 {
                     self.run_resources_open = false;
-                    let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+                    let preset = snarl_to_preset(
+                        &self.snarl,
+                        self.pipeline_meta.clone(),
+                        &self.wire_waypoints,
+                        &self.canvas_groups,
+                    );
                     let client = self.client.clone();
                     let tx = self.tx.clone();
                     let ctx_c = ctx.clone();
@@ -2566,7 +2617,12 @@ impl LocalBiolabApp {
             return;
         };
         self.apply_global_cores_to_snarl();
-        let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let preset = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let client = self.client.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -2613,7 +2669,12 @@ impl LocalBiolabApp {
         for (_, node_info) in self.snarl.nodes_ids_data_mut() {
             node_info.value.run_status = Some("Queued".to_string());
         }
-        let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+        let preset = snarl_to_preset(
+            &self.snarl,
+            self.pipeline_meta.clone(),
+            &self.wire_waypoints,
+            &self.canvas_groups,
+        );
         let client = self.client.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -2703,7 +2764,7 @@ impl LocalBiolabApp {
                         {
                             self.show_all_descriptions = !self.show_all_descriptions;
                             if !self.show_all_descriptions {
-                                self.expanded_tool_id = None;
+                                self.expanded_tool_ids.clear();
                             }
                         }
                         if ui
@@ -2736,7 +2797,21 @@ impl LocalBiolabApp {
                         }
                     },
                 );
-                ui.add_space(6.0);
+                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    let (sw, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+                    if ui.is_rect_visible(sw) {
+                        ui.painter().rect_filled(sw, CornerRadius::same(2), pal.bg_surface);
+                        draw_license_corner_triangle(ui.painter(), sw, 2.0, 9.0, false);
+                    }
+                    ui.label(
+                        RichText::new("Academic / Non-Commercial only")
+                            .size(10.5)
+                            .color(pal.ink_secondary),
+                    );
+                });
+                ui.add_space(5.0);
                 ui.separator();
                 ui.add_space(4.0);
 
@@ -2863,7 +2938,7 @@ impl LocalBiolabApp {
                         for tool in cat_tools {
                             let id = &tool.manifest.id;
                             let is_expanded = self.show_all_descriptions
-                                || self.expanded_tool_id.as_deref() == Some(id);
+                                || self.expanded_tool_ids.contains(id);
                             let has_local = tool.manifest.backends.local.is_some();
 
                             let row_width = ui.available_width();
@@ -2876,9 +2951,21 @@ impl LocalBiolabApp {
                             } else {
                                 CursorIcon::Grab
                             };
+                            let commercial = is_commercial_license(&tool.manifest.license);
+                            let lic_note = if commercial {
+                                format!(
+                                    "Commercial use allowed ({})\nDrag onto canvas to place, or click for details",
+                                    tool.manifest.license
+                                )
+                            } else {
+                                format!(
+                                    "Academic / Non-commercial only ({})\nDrag onto canvas to place, or click for details",
+                                    tool.manifest.license
+                                )
+                            };
                             let row_resp = row_resp
                                 .on_hover_cursor(row_cursor)
-                                .on_hover_text("Drag onto the canvas to place, or click to view details");
+                                .on_hover_text(lic_note);
                             let indented_bg = egui::Rect::from_min_max(
                                 egui::pos2(row_rect.min.x + 8.0, row_rect.min.y),
                                 row_rect.max,
@@ -2888,6 +2975,15 @@ impl LocalBiolabApp {
                                     indented_bg,
                                     CornerRadius::same(6),
                                     pal.bg_hover,
+                                );
+                            }
+                            if !commercial {
+                                draw_license_corner_triangle(
+                                    ui.painter(),
+                                    indented_bg,
+                                    6.0,
+                                    11.0,
+                                    false,
                                 );
                             }
 
@@ -2959,10 +3055,8 @@ impl LocalBiolabApp {
                                 self.dragging_palette_tool = Some(tool.clone());
                             }
                             if row_resp.clicked() && !add_clicked && !self.show_all_descriptions {
-                                if self.expanded_tool_id.as_deref() == Some(id) {
-                                    self.expanded_tool_id = None;
-                                } else {
-                                    self.expanded_tool_id = Some(id.clone());
+                                if !self.expanded_tool_ids.remove(id) {
+                                    self.expanded_tool_ids.insert(id.clone());
                                 }
                             }
 
@@ -3035,6 +3129,24 @@ impl LocalBiolabApp {
                                                     }),
                                                 );
                                             }
+                                            let lic_col = if is_commercial_license(&tool.manifest.license) {
+                                                LICENSE_COLOR_COMMERCIAL
+                                            } else {
+                                                LICENSE_COLOR_ACADEMIC
+                                            };
+                                            let lic_scope = if is_commercial_license(&tool.manifest.license) {
+                                                "Commercial OK"
+                                            } else {
+                                                "Academic only"
+                                            };
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{lic_scope} ({})",
+                                                    tool.manifest.license
+                                                ))
+                                                .size(11.0)
+                                                .color(lic_col),
+                                            );
                                         });
 
                                         if has_local {
@@ -3295,6 +3407,21 @@ impl LocalBiolabApp {
                             RichText::new(&manifest.description.citation)
                                 .size(11.5)
                                 .color(pal.ink_secondary),
+                        );
+                        let lic_col = if is_commercial_license(&manifest.license) {
+                            LICENSE_COLOR_COMMERCIAL
+                        } else {
+                            LICENSE_COLOR_ACADEMIC
+                        };
+                        let lic_prefix = if is_commercial_license(&manifest.license) {
+                            "Commercial use allowed"
+                        } else {
+                            "Academic / Non-commercial only"
+                        };
+                        ui.label(
+                            RichText::new(format!("{lic_prefix} · {}", manifest.license))
+                                .size(11.5)
+                                .color(lic_col),
                         );
                         if ui
                             .link(format!("Open documentation ({})", manifest.license))
@@ -4896,7 +5023,12 @@ impl LocalBiolabApp {
             let sig = graph_signature(&self.snarl);
             if sig != self.last_compiled_sig && self.snarl.node_ids().next().is_some() {
                 self.last_compiled_sig = sig;
-                let preset = snarl_to_preset(&self.snarl, self.pipeline_meta.clone());
+                let preset = snarl_to_preset(
+                    &self.snarl,
+                    self.pipeline_meta.clone(),
+                    &self.wire_waypoints,
+                    &self.canvas_groups,
+                );
                 self.spawn_compile(ctx.clone(), preset);
             }
         }
@@ -4992,7 +5124,8 @@ impl LocalBiolabApp {
 
     fn draw_port_legend(&self, ctx: &egui::Context, canvas_rect: egui::Rect, pal: Palette) {
         let pos = egui::pos2(canvas_rect.left() + 14.0, canvas_rect.bottom() - 42.0);
-        egui::Area::new(egui::Id::new("port_legend"))
+        let resp = egui::Area::new(egui::Id::new("port_legend"))
+            .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .interactable(false)
             .show(ctx, |ui| {
@@ -5039,6 +5172,12 @@ impl LocalBiolabApp {
                         });
                     });
             });
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("localbiolab_port_legend_rect"),
+                resp.response.rect,
+            );
+        });
     }
 
     fn draw_canvas_toolbar(&mut self, ctx: &egui::Context, canvas_rect: egui::Rect, pal: Palette) {
@@ -5047,7 +5186,8 @@ impl LocalBiolabApp {
         let can_redo = can_edit && !self.redo_stack.is_empty();
         let has_nodes = self.snarl.node_ids().next().is_some();
 
-        egui::Area::new(egui::Id::new("canvas_toolbar"))
+        let resp = egui::Area::new(egui::Id::new("canvas_toolbar"))
+            .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(egui::pos2(canvas_rect.right() - 14.0, canvas_rect.bottom() - 12.0))
             .show(ctx, |ui| {
@@ -5080,10 +5220,51 @@ impl LocalBiolabApp {
                                 .clicked()
                             {
                                 auto_layout_snarl(&mut self.snarl);
+                                self.wire_waypoints.clear();
+                            }
+                            if ui
+                                .add_enabled(can_edit, egui::Button::new("+ Segment").small())
+                                .on_hover_text("Add a customizable background segment box to group nodes")
+                                .clicked()
+                            {
+                                let (gx, gy, gw, gh) = if let Some(sel) = self.selected_node {
+                                    if let Some(info) = self.snarl.get_node_info(sel) {
+                                        (
+                                            info.pos.x / CRISP_SCALE - 24.0,
+                                            info.pos.y / CRISP_SCALE - 42.0,
+                                            280.0,
+                                            220.0,
+                                        )
+                                    } else {
+                                        (120.0, 120.0, 300.0, 210.0)
+                                    }
+                                } else {
+                                    let inv = if self.last_snarl_transform.scaling.is_finite()
+                                        && self.last_snarl_transform.scaling.abs() > 1e-6
+                                    {
+                                        self.last_snarl_transform.inverse()
+                                    } else {
+                                        egui::emath::TSTransform::IDENTITY
+                                    };
+                                    let c = inv * canvas_rect.center();
+                                    (
+                                        c.x / CRISP_SCALE - 150.0,
+                                        c.y / CRISP_SCALE - 105.0,
+                                        300.0,
+                                        210.0,
+                                    )
+                                };
+                                add_canvas_group(&mut self.canvas_groups, gx, gy, gw, gh, "");
                             }
                         });
                     });
             });
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("localbiolab_canvas_toolbar_rect"),
+                resp.response.rect,
+            );
+        });
     }
 
     fn draw_banner(&mut self, ui: &mut egui::Ui, pal: Palette) {
@@ -5710,7 +5891,7 @@ impl LocalBiolabApp {
                                     .changed()
                                     && !self.show_all_descriptions
                                 {
-                                    self.expanded_tool_id = None;
+                                    self.expanded_tool_ids.clear();
                                 }
                                 ui.checkbox(
                                     &mut self.show_bottom_panel,
@@ -7231,6 +7412,8 @@ impl eframe::App for LocalBiolabApp {
                             &mut self.selected_node,
                             &mut self.banner,
                             &mut self.next_node_counter,
+                            &mut self.wire_waypoints,
+                            &mut self.canvas_groups,
                         );
                         SnarlWidget::new()
                             .id(snarl_id)
@@ -7365,12 +7548,14 @@ mod tests {
             selected_node: None,
             next_node_counter: 1,
             dragging_palette_tool: None,
+            wire_waypoints: HashMap::new(),
+            canvas_groups: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_undo_snapshot: None,
             show_all_descriptions: false,
             show_inspector_help: false,
-            expanded_tool_id: None,
+            expanded_tool_ids: HashSet::new(),
             tool_search: String::new(),
             collapsed_categories: HashSet::new(),
             busy_tool_id: None,
@@ -8080,6 +8265,8 @@ mod tests {
                     &mut app.selected_node,
                     &mut app.banner,
                     &mut app.next_node_counter,
+                    &mut app.wire_waypoints,
+                    &mut app.canvas_groups,
                 );
                 SnarlWidget::new()
                     .id(egui::Id::new("wb_test"))
@@ -8114,6 +8301,7 @@ mod tests {
             }],
             edges: Vec::new(),
             layout: None,
+            groups: Vec::new(),
         };
         let mut tools = Vec::new();
         let tool: ToolSummary = serde_json::from_value(serde_json::json!({
@@ -8135,14 +8323,15 @@ mod tests {
         }))
         .unwrap();
         tools.push(tool);
+        let empty_wp = HashMap::new();
         let snarl = crate::graph::load_preset_into_snarl(&preset, &tools, None, None);
-        let back = snarl_to_preset(&snarl, preset.metadata.clone());
+        let back = snarl_to_preset(&snarl, preset.metadata.clone(), &empty_wp, &[]);
         assert_eq!(back.nodes.len(), 1);
         assert!(back.nodes[0].pause_after);
 
         preset.nodes[0].pause_after = false;
         let snarl2 = crate::graph::load_preset_into_snarl(&preset, &tools, None, None);
-        let back2 = snarl_to_preset(&snarl2, preset.metadata);
+        let back2 = snarl_to_preset(&snarl2, preset.metadata, &empty_wp, &[]);
         assert!(!back2.nodes[0].pause_after);
 
         let status: RunJobStatus = serde_json::from_value(serde_json::json!({
@@ -8352,6 +8541,8 @@ mod tests {
                                         &mut app.selected_node,
                                         &mut app.banner,
                                         &mut app.next_node_counter,
+                                        &mut app.wire_waypoints,
+                                        &mut app.canvas_groups,
                                     );
                                     SnarlWidget::new()
                                         .id(snarl_id)

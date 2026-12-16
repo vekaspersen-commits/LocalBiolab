@@ -10,7 +10,7 @@ Built with a native GPU desktop interface (**Rust `eframe`/`egui` + `egui-snarl`
 
 ## Key Capabilities
 
-- **88 Modular Tools Across 10 Categories:** Structure prediction & QC (`OpenFold3`, `Boltz-2`, `PROPKA3`), GPU molecular docking & GROMACS MD, de novo pocket, enzyme active-site & antibody design (`RFdiffusion3`, `RFdiffusionAA`, `Antibody HLT Prep`, `LigandMPNN`, `ProteinMPNN`, `ThermoMPNN`, `RFantibody`, `AntiFold`, `enzyme-active-site-qc`), enzyme kinetics (`CataPro`, Michaelis-Menten fitting), RNA-Seq quantification & differential expression, variant calling & `Prodigal` ORF prediction, evolution/phylogeny, DNA cloning, mutagenesis primers & mRNA/siRNA/RNAalifold engineering, and wet-lab qPCR statistics.
+- **89 Modular Tools Across 10 Categories:** Structure prediction & QC (`OpenFold3`, `Boltz-2`, `PROPKA3`), GPU molecular docking & GROMACS MD, de novo pocket, enzyme active-site & antibody design (`RFdiffusion4` / `RFD4-Proteina`, `RFdiffusion3`, `RFdiffusionAA`, `Antibody HLT Prep`, `LigandMPNN`, `ProteinMPNN`, `ThermoMPNN`, `RFantibody`, `AntiFold`, `enzyme-active-site-qc`), enzyme kinetics (`CataPro`, Michaelis-Menten fitting), RNA-Seq quantification & differential expression, variant calling & `Prodigal` ORF prediction, evolution/phylogeny, DNA cloning, mutagenesis primers & mRNA/siRNA/RNAalifold engineering, and wet-lab qPCR statistics.
 - **Strictly Isolated Environments:** Every local tool runs in its own `Pixi` or `Micromamba` environment (`~/.local/share/localbiolab/envs/<tool-id>/`), avoiding Python/Conda dependency conflicts.
 - **Hardware-Adaptive GPU & CPU Support:** Automatically detects host CPU cores and GPUs (`NVIDIA` CUDA vs. `AMD`/Intel OpenCL + multi-threaded OpenMP CPU fallback). Configure global **CPU Cores** and **RAM** limits cleanly from the **Run Pipeline** dropdown menu.
 - **Typed Visual Pipeline Canvas:** Larger hollow (unconnected) / filled (connected) chromatic sockets (`2.1x` hit-box), live drag compatibility glow & dimming, BFS cycle guard, single-input replacement, clean Blender-style Cubic Bézier wires with foreground magnetic-snap dragging, hovered wire port-to-port tooltip (right-click wire to disconnect), **Undo/Redo** (`Ctrl+Z` / `Ctrl+Y`), **Duplicate Node** (`Ctrl+D`), **Auto-Layout (`Tidy layout`)**, `.localbiolab.yaml` preset export, and standalone runnable Python script compilation.
@@ -50,8 +50,8 @@ Two standalone published reproductions live in [`benchmarks/`](benchmarks/): [`b
 
 ## Getting Started
 
-### Windows Installer (`LocalBiolab-Setup-1.0.1.exe`)
-Download `LocalBiolab-Setup-1.0.1.exe` from [GitHub Releases](https://github.com/vekaspersen-commits/LocalBiolab/releases) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
+### Windows Installer (`LocalBiolab-Setup-1.0.2.exe`)
+Download `LocalBiolab-Setup-1.0.2.exe` from [GitHub Releases](https://github.com/vekaspersen-commits/LocalBiolab/releases) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
 
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (see [SECURITY.md](SECURITY.md)).
 
@@ -66,7 +66,7 @@ cargo run --release --manifest-path desktop/Cargo.toml
 
 ### CLI Usage
 ```bash
-# List all 88 modular tools and install status
+# List all 89 modular tools and install status
 python3 -m localbiolab.cli tools
 
 # Install a category or individual tools into isolated Pixi envs
@@ -86,5 +86,5 @@ python3 -m localbiolab.cli run --run-dir runs/my_run benchmarks/benchmark-airway
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Full benchmark comparison against published datasets.
 - [`ADDING_TOOLS.md`](ADDING_TOOLS.md) — Plugin guide for adding your own tools (every tool is a self-contained folder under `tools/<category>/<tool-id>/tool.yaml` requiring **zero edits** to core app code).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines and PR checklist.
-- [`LICENSE`](LICENSE), [`LICENSE.md`](LICENSE.md) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — **GNU GPL-3.0** license for LocalBiolab (commercial dual-licensing available on request), plus full upstream license attribution across all 88 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
+- [`LICENSE`](LICENSE), [`LICENSE.md`](LICENSE.md) & [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — **GNU GPL-3.0** license for LocalBiolab (commercial dual-licensing available on request), plus full upstream license attribution across all 89 wrapped tools, bundled fonts/assets (`3Dmol.js`, `IBM Plex Sans`, `JetBrains Mono`), and public benchmark data.
 - [`CITATION.cff`](CITATION.cff) — Machine-readable citation metadata (click **Cite this repository** on GitHub).

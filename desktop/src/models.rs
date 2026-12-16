@@ -180,7 +180,34 @@ pub struct PresetEdge {
     pub from_port: String,
     pub to_node: String,
     pub to_port: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waypoints: Vec<NodePos>,
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct PresetGroup {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub color: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub fn group_accent_color(name: &str) -> egui::Color32 {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "blue" => egui::Color32::from_rgb(0x3B, 0x82, 0xF6),
+        "amber" => egui::Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        "purple" => egui::Color32::from_rgb(0xA8, 0x55, 0xF7),
+        "teal" => egui::Color32::from_rgb(0x14, 0xB8, 0xA6),
+        "rose" => egui::Color32::from_rgb(0xF4, 0x3F, 0x5E),
+        _ => egui::Color32::from_rgb(0x10, 0xB9, 0x81), // emerald
+    }
+}
+
+pub const GROUP_COLOR_NAMES: [&str; 6] = ["emerald", "blue", "amber", "purple", "teal", "rose"];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Preset {
@@ -190,6 +217,8 @@ pub struct Preset {
     pub edges: Vec<PresetEdge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<BTreeMap<String, NodePos>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<PresetGroup>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -883,6 +912,56 @@ pub fn category_display_name(cat: &str) -> String {
     }
 }
 
+pub const LICENSE_COLOR_COMMERCIAL: egui::Color32 = egui::Color32::from_rgb(0xF5, 0x9E, 0x0B);
+pub const LICENSE_COLOR_ACADEMIC: egui::Color32 = egui::Color32::from_rgb(0x3B, 0x82, 0xF6);
+
+/// Return true if the upstream tool license permits commercial use.
+pub fn is_commercial_license(license: &str) -> bool {
+    let low = license.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return true;
+    }
+    !(low.contains("non-commercial")
+        || low.contains("noncommercial")
+        || low.contains("academic")
+        || low.contains("-nc")
+        || low.contains(" nc"))
+}
+
+/// Draw a flush upper-left rounded-corner triangle indicating commercial (yellow/orange) or academic/non-commercial (blue) use.
+pub fn draw_license_corner_triangle(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    corner_radius: f32,
+    size: f32,
+    commercial: bool,
+) {
+    if size <= 1.0 || !rect.is_finite() || rect.width() < size || rect.height() < size {
+        return;
+    }
+    let fill = if commercial {
+        LICENSE_COLOR_COMMERCIAL
+    } else {
+        LICENSE_COLOR_ACADEMIC
+    };
+    let r = corner_radius.clamp(0.0, size * 0.85);
+    let mut pts = Vec::with_capacity(11);
+    if r > 0.25 {
+        let cx = rect.min.x + r;
+        let cy = rect.min.y + r;
+        let steps = 8_usize;
+        for i in 0..=steps {
+            let theta = std::f32::consts::PI + (i as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+            pts.push(egui::pos2(cx + r * theta.cos(), cy + r * theta.sin()));
+        }
+    } else {
+        pts.push(rect.min);
+    }
+    pts.push(egui::pos2(rect.min.x + size, rect.min.y));
+    pts.push(egui::pos2(rect.min.x, rect.min.y + size));
+    painter.add(egui::Shape::convex_polygon(pts, fill, egui::Stroke::NONE));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1040,5 +1119,34 @@ mod tests {
             infer_semantic_port_type_from_bytes("fastp_report.html", b"<html><body></body></html>"),
             Some("report.html")
         );
+    }
+
+    #[test]
+    fn detects_commercial_vs_academic_licenses_and_roundtrips_edge_waypoints() {
+        assert!(is_commercial_license("MIT"));
+        assert!(is_commercial_license("Apache-2.0"));
+        assert!(is_commercial_license("BSD-3-Clause"));
+        assert!(is_commercial_license("GPL-3.0-or-later"));
+        assert!(is_commercial_license("LGPL-2.1-only"));
+        assert!(is_commercial_license("Public-Domain"));
+        assert!(!is_commercial_license("Non-Commercial Academic (Cao Lab)"));
+        assert!(!is_commercial_license("CC-BY-NC-4.0"));
+        assert!(!is_commercial_license("Academic Free License (NonCommercial)"));
+
+        let edge_plain: PresetEdge = serde_json::from_str(
+            r#"{"from_node":"a","from_port":"out","to_node":"b","to_port":"in"}"#,
+        )
+        .unwrap();
+        assert!(edge_plain.waypoints.is_empty());
+        let plain_json = serde_json::to_string(&edge_plain).unwrap();
+        assert!(!plain_json.contains("waypoints"));
+
+        let edge_with_wp: PresetEdge = serde_json::from_str(
+            r#"{"from_node":"a","from_port":"out","to_node":"b","to_port":"in","waypoints":[{"x":120.0,"y":80.0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(edge_with_wp.waypoints.len(), 1);
+        assert_eq!(edge_with_wp.waypoints[0].x, 120.0);
+        assert_eq!(edge_with_wp.waypoints[0].y, 80.0);
     }
 }

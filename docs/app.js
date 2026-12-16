@@ -1802,12 +1802,12 @@ function applyNbStyle(mode) {
 }
 
 /* --------------------------------------------------------------------------
-   88-Tool Modular Catalog (10 Categories)
+   89-Tool Modular Catalog (10 Categories)
    -------------------------------------------------------------------------- */
 const toolCategories = [
   {
     id: "all",
-    name: "All Categories (88)",
+    name: "All Categories (89)",
     tools: []
   },
   {
@@ -1875,10 +1875,11 @@ const toolCategories = [
   },
   {
     id: "protein-design",
-    name: "Protein Design (10)",
+    name: "Protein Design (11)",
     tools: [
       "abnumber-cdr", "antibody-hlt-prep", "antifold", "enzyme-active-site-qc",
-      "ligandmpnn", "proteinmpnn", "rfantibody", "rfdiffusion-aa", "rfdiffusion3", "thermompnn"
+      "ligandmpnn", "proteinmpnn", "rfantibody", "rfdiffusion-aa", "rfdiffusion3",
+      "rfdiffusion4", "thermompnn"
     ]
   },
   {

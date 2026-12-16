@@ -1,6 +1,6 @@
 [package]
 name = "localbiolab-desktop"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "Pure native GPU desktop workbench for LocalBiolab"
 license = "GPL-3.0-or-later"

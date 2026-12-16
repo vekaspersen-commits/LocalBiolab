@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LocalBiolab - Visual Bioinformatics Workbench</title>
-  <meta name="description" content="Local-first, beginner-friendly desktop GUI for building, running, inspecting, and sharing reproducible bioinformatics pipelines across 88 isolated tools.">
+  <meta name="description" content="Local-first desktop workbench for wet-lab and dry-lab scientists to visually build, run, and inspect bioinformatics pipelines in native biological formats across 89 isolated tools.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -31,7 +31,7 @@
         <a href="#inside-app">Inside the App</a>
         <a href="#flagships">7 Flagships</a>
         <a href="#benchmarks">Benchmarks</a>
-        <a href="#architecture">88 Tools</a>
+        <a href="#architecture">89 Tools</a>
         <a href="#install">Install</a>
       </nav>
 
@@ -42,7 +42,7 @@
           </svg>
           GitHub
         </a>
-        <a class="btn btn-primary btn-sm" href="https://github.com/vekaspersen-commits/LocalBiolab/releases/latest/download/LocalBiolab-Setup-1.0.1.exe" data-latest-exe download="LocalBiolab-Setup-1.0.1.exe">
+        <a class="btn btn-primary btn-sm" href="https://github.com/vekaspersen-commits/LocalBiolab/releases/latest/download/LocalBiolab-Setup-1.0.2.exe" data-latest-exe download="LocalBiolab-Setup-1.0.2.exe">
           Download
         </a>
         <button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-label="Toggle navigation menu">
@@ -59,12 +59,12 @@
     <section class="hero-section">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <h1>Reproducible bioinformatics pipelines without terminal setup.</h1>
+          <h1>Build, run, and visualize bioinformatics pipelines locally.</h1>
           <p class="hero-lead">
-            LocalBiolab is a native desktop workbench for students, iGEM teams, and wet-lab biologists. Connect 88 isolated tools on a typed visual canvas, inspect structures and figures inline, and export a standalone YAML preset plus runnable Python script.
+            LocalBiolab is a native desktop workbench for both wet-lab and dry-lab scientists, students, and iGEM teams. Build typed multi-step pipelines across 89 isolated tools, run them locally (CPU/GPU) or online with pause-and-inspect breakpoints, visualize every output directly in its native biological format, and export standalone YAML presets plus runnable Python scripts.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/vekaspersen-commits/LocalBiolab/releases/latest/download/LocalBiolab-Setup-1.0.1.exe" data-latest-exe download="LocalBiolab-Setup-1.0.1.exe">
+            <a class="btn btn-primary" href="https://github.com/vekaspersen-commits/LocalBiolab/releases/latest/download/LocalBiolab-Setup-1.0.2.exe" data-latest-exe download="LocalBiolab-Setup-1.0.2.exe">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
                 <path d="M12 4v12m0 0l-4-4m4 4l4-4M4 19h16" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -75,8 +75,8 @@
             </a>
           </div>
           <div class="hero-facts tabular-nums">
-            <span class="hero-fact"><strong>88</strong> isolated tools</span>
-            <span class="hero-fact"><strong>7</strong> flagship runs</span>
+            <span class="hero-fact"><strong>89</strong> isolated tools</span>
+            <span class="hero-fact"><strong>Build · Run · View</strong> native format viewers</span>
             <span class="hero-fact"><strong>WSL2 + Linux</strong> native GPU UI</span>
             <span class="hero-fact"><strong>GPL-3.0</strong> open source</span>
           </div>
@@ -155,9 +155,9 @@
     <section class="section-dark" id="inside-app">
       <div class="container">
         <div class="section-header">
-          <h2>Inside the desktop workbench</h2>
+          <h2>Build, execute, and inspect every format in one desktop app</h2>
           <p>
-            Built with Rust <code>eframe</code> and <code>egui-snarl</code> over isolated Python tool environments. Try the three core surfaces below using real pipeline outputs from the repository.
+            Built with Rust <code>eframe</code> and <code>egui-snarl</code> over isolated Python tool environments. Design your graph visually, run pipelines step-by-step with pause checkpoints, and explore every output in its native format—3D structures, sequence alignments, circular/linear GenBank plasmids, FASTQ/SAM QC, sortable tables, and publication plots.
           </p>
         </div>
 
@@ -695,11 +695,11 @@
       </div>
     </section>
 
-    <!-- Architecture & 88-Tool Catalog (Dark Obsidian Bio-Bench) -->
+    <!-- Architecture & 89-Tool Catalog (Dark Obsidian Bio-Bench) -->
     <section class="section-dark" id="architecture">
       <div class="container">
         <div class="section-header">
-          <h2>Built for isolation, modularity, and wet-lab clarity</h2>
+          <h2>Built for isolation, modularity, and wet-lab + dry-lab clarity</h2>
           <p>
             Every tool is a self-contained YAML manifest under <code>tools/&lt;category&gt;/&lt;id&gt;/tool.yaml</code>. Adding or removing a tool requires zero edits to core application code.
           </p>
@@ -746,8 +746,8 @@
 
         <div class="catalog-box">
           <div class="catalog-header">
-            <h3>Explore all 88 modular tools across 10 categories</h3>
-            <span class="app-badge tabular-nums" id="catalog-count">Showing 88 tools</span>
+            <h3>Explore all 89 modular tools across 10 categories</h3>
+            <span class="app-badge tabular-nums" id="catalog-count">Showing 89 tools</span>
           </div>
           <div class="category-pills" id="category-pills" role="tablist" aria-label="Tool categories"></div>
           <div class="tool-chip-grid" id="tool-chip-grid"></div>
@@ -770,14 +770,14 @@
             <div>
               <h3>Windows Desktop Installer</h3>
               <p>
-                Download <code id="latest-exe-name">LocalBiolab-Setup-1.0.1.exe</code> directly from the latest GitHub Release. On first launch, <code>LocalBiolab.exe</code> checks WSL2, sets up the isolated Linux Pixi core, and lets you batch-install single tools or entire categories.
+                Download <code id="latest-exe-name">LocalBiolab-Setup-1.0.2.exe</code> directly from the latest GitHub Release. On first launch, <code>LocalBiolab.exe</code> checks WSL2, sets up the isolated Linux Pixi core, and lets you batch-install single tools or entire categories.
               </p>
               <p style="font-size: 0.875rem;">
                 Free code signing provided by <a href="https://signpath.io/" target="_blank" rel="noopener">SignPath.io</a>, certificate by <a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a> (<a href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/SECURITY.md" target="_blank" rel="noopener">Code Signing Policy</a>).
               </p>
             </div>
             <div class="hero-actions" style="margin-bottom: 0;">
-              <a class="btn btn-primary" href="https://github.com/vekaspersen-commits/LocalBiolab/releases/latest/download/LocalBiolab-Setup-1.0.1.exe" data-latest-exe download="LocalBiolab-Setup-1.0.1.exe">
+              <a class="btn btn-primary" href="https://github.com/vekaspersen-commits/LocalBiolab/releases/latest/download/LocalBiolab-Setup-1.0.2.exe" data-latest-exe download="LocalBiolab-Setup-1.0.2.exe">
                 Download Windows Installer
               </a>
               <a class="btn btn-secondary" href="https://github.com/vekaspersen-commits/LocalBiolab/blob/main/HOW_TO_USE.md" target="_blank" rel="noopener">
@@ -812,7 +812,7 @@ python3 -m localbiolab.cli run --run-dir runs/my_run presets/flagship-1-enzyme-e
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>LocalBiolab</strong> · GNU GPL-3.0 License · Built for students, iGEM teams, and wet-lab researchers.
+        <strong>LocalBiolab</strong> · GNU GPL-3.0 License · Built for wet-lab &amp; dry-lab scientists, students, and iGEM teams.
       </div>
       <nav class="footer-links" aria-label="Project links">
         <a href="https://github.com/vekaspersen-commits/LocalBiolab" target="_blank" rel="noopener">Repository</a>

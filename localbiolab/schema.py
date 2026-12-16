@@ -268,10 +268,39 @@ PRESET_SCHEMA: dict[str, Any] = {
                     "from_port": {"type": "string", "minLength": 1},
                     "to_node": {"type": "string", "minLength": 1},
                     "to_port": {"type": "string", "minLength": 1},
+                    "waypoints": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["x", "y"],
+                            "properties": {
+                                "x": {"type": "number"},
+                                "y": {"type": "number"},
+                            },
+                        },
+                    },
                 },
             },
         },
         "layout": {"type": "object"},
+        "groups": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "title", "x", "y", "width", "height"],
+                "properties": {
+                    "id": {"type": "string", "minLength": 1},
+                    "title": {"type": "string"},
+                    "color": {"type": "string"},
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "width": {"type": "number", "minimum": 60},
+                    "height": {"type": "number", "minimum": 60},
+                },
+            },
+        },
     },
 }
 

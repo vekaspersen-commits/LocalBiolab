@@ -44,6 +44,82 @@ def _detect_ligand_resname(path: Path) -> str | None:
     return None
 
 
+def _normalize_resname(raw: str, default: str = "UNL") -> str:
+    clean = "".join(ch for ch in raw.strip().upper() if ch.isalnum())
+    if not clean or clean in ("AUTO", "NONE", "OFF", "FALSE"):
+        return default
+    return clean[:3]
+
+
+def _ligand_file_to_pdb(ligand_path: Path, out_pdb: Path, resname: str = "UNL") -> tuple[Path, str]:
+    """Convert a standalone SDF/MOL2/MOL/PDBQT/PDB ligand into a HETATM PDB for RFD3."""
+    resn = _normalize_resname(resname, default="UNL")
+    resn_field = f"{resn:>3s}"
+    suf = ligand_path.suffix.lower()
+
+    if suf in (".sdf", ".mol2", ".mol"):
+        from rdkit import Chem
+
+        mol = None
+        if suf == ".sdf":
+            mols = [m for m in Chem.SDMolSupplier(str(ligand_path), removeHs=True) if m is not None]
+            mol = mols[0] if mols else None
+        elif suf == ".mol2":
+            mol = Chem.MolFromMol2File(str(ligand_path), removeHs=True)
+        else:
+            mol = Chem.MolFromMolFile(str(ligand_path), removeHs=True)
+        if mol is None:
+            raise ValueError(f"Could not parse small-molecule ligand from {ligand_path.name}")
+        mol = Chem.RemoveHs(mol)
+        if mol.GetNumConformers() == 0:
+            raise ValueError(f"Ligand {ligand_path.name} has no 3D coordinates; generate 3D conformers first.")
+        elem_counts: dict[str, int] = {}
+        for atom in mol.GetAtoms():
+            sym = atom.GetSymbol().upper() or "C"
+            elem_counts[sym] = elem_counts.get(sym, 0) + 1
+            aname = f"{sym}{elem_counts[sym]}"[:4]
+            atom_name = f" {aname:<3s}" if len(aname) <= 3 and len(sym) == 1 else f"{aname:<4s}"
+            info = Chem.AtomPDBResidueInfo()
+            info.SetName(atom_name)
+            info.SetResidueName(resn_field)
+            info.SetChainId("L")
+            info.SetResidueNumber(1)
+            info.SetIsHeteroAtom(True)
+            atom.SetMonomerInfo(info)
+        pdb_block = Chem.MolToPDBBlock(mol)
+        lines = [
+            ("HETATM" + ln[6:] if ln.startswith("ATOM  ") else ln)
+            for ln in pdb_block.splitlines()
+            if not ln.startswith("TER")
+        ]
+        if not any(ln.startswith("HETATM") for ln in lines):
+            raise ValueError(f"Converted ligand PDB for {ligand_path.name} contained no atoms.")
+        out_pdb.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+        return out_pdb, resn
+
+    het_lines: list[str] = []
+    serial = 0
+    for ln in ligand_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not ln.startswith(("ATOM  ", "HETATM")) or len(ln) < 54:
+            continue
+        atom_name = ln[12:16]
+        elem = ln[76:78].strip() if len(ln) >= 78 else ""
+        if not elem or not elem.isalpha():
+            cleaned = "".join(ch for ch in atom_name if ch.isalpha())
+            elem = cleaned[:2].capitalize() if cleaned else "C"
+        if elem.upper() == "H":
+            continue
+        serial += 1
+        xyz = ln[30:54]
+        het_lines.append(
+            f"HETATM{serial:5d} {atom_name:<4s} {resn_field} L   1    {xyz}  1.00  0.00          {elem.upper():>2s}"
+        )
+    if not het_lines:
+        raise ValueError(f"No ligand heavy atoms found in {ligand_path.name}")
+    out_pdb.write_text("\n".join(het_lines) + "\nEND\n", encoding="utf-8")
+    return out_pdb, resn
+
+
 def _build_rfd3_spec(
     contigs: str,
     input_path: Path | None,
@@ -188,6 +264,7 @@ def _cif_text_to_pdb_text(cif_text: str) -> tuple[str, int, int, list[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run RosettaCommons RFdiffusion3 (rfd3 design).")
     parser.add_argument("--input", default="")
+    parser.add_argument("--ligand-file", default="")
     parser.add_argument("--best-pdb-out", required=True)
     parser.add_argument("--best-cif-out", required=True)
     parser.add_argument("--all-pdb-out", required=True)
@@ -208,6 +285,12 @@ def main() -> int:
             raise FileNotFoundError(f"Input structure not found: {cand}")
         in_path = cand
 
+    lig_path: Path | None = None
+    if args.ligand_file and args.ligand_file.strip():
+        lcand = Path(args.ligand_file.strip()).resolve()
+        if lcand.is_file():
+            lig_path = lcand
+
     lig_code = args.ligand.strip()
     if in_path is not None and lig_code.lower() == "auto":
         detected = _detect_ligand_resname(in_path)
@@ -226,6 +309,30 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="rfd3_") as tmp:
         tmp_dir = Path(tmp)
+        if lig_path is not None:
+            converted_lig, conv_resn = _ligand_file_to_pdb(
+                lig_path, tmp_dir / "standalone_ligand.pdb", resname=lig_code
+            )
+            if in_path is None:
+                in_path = converted_lig
+                if lig_code.lower() in ("auto", "none", ""):
+                    lig_code = conv_resn
+            elif in_path.suffix.lower() == ".pdb" and _detect_ligand_resname(in_path) is None:
+                prot_lines = [
+                    ln
+                    for ln in in_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    if not ln.startswith(("END", "ENDMDL"))
+                ]
+                lig_lines = [
+                    ln
+                    for ln in converted_lig.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    if ln.startswith(("HETATM", "CONECT"))
+                ]
+                merged_pdb = tmp_dir / "merged_input.pdb"
+                merged_pdb.write_text("\n".join(prot_lines + lig_lines) + "\nEND\n", encoding="utf-8")
+                in_path = merged_pdb
+                if lig_code.lower() in ("auto", "none", ""):
+                    lig_code = conv_resn
         inputs_json = tmp_dir / "inputs.json"
         out_dir = tmp_dir / "out"
         out_dir.mkdir(parents=True, exist_ok=True)

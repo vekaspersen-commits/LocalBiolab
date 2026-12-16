@@ -46,7 +46,7 @@ class ExpandedToolsTests(unittest.TestCase):
                 "alignment": 4,
                 "analysis": 11,
                 "structure": 16,
-                "protein-design": 10,
+                "protein-design": 11,
                 "docking": 8,
             },
         )

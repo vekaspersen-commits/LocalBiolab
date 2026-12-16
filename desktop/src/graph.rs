@@ -14,9 +14,10 @@ use egui_snarl::{
 use serde_json::{Map, Value};
 
 use crate::models::{
-    category_display_name, category_sort_rank, format_io_badge, is_port_compatible, port_color,
-    port_pin_shape, resolve_output_port_type, HostHardware, Preset, PresetEdge, PresetMetadata,
-    PresetNode, ToolSummary,
+    category_display_name, category_sort_rank, draw_license_corner_triangle, format_io_badge,
+    group_accent_color, is_commercial_license, is_port_compatible, port_color, port_pin_shape,
+    resolve_output_port_type, HostHardware, Preset, PresetEdge, PresetGroup, PresetMetadata,
+    PresetNode, ToolSummary, GROUP_COLOR_NAMES,
 };
 use crate::theme::Palette;
 
@@ -139,13 +140,24 @@ pub fn next_unique_node_id(snarl: &Snarl<BioNode>, tool_id: &str, counter: &mut 
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn load_preset_into_snarl(
     preset: &Preset,
     catalog: &[ToolSummary],
     hw: Option<&HostHardware>,
     default_cpu_cores: Option<u32>,
 ) -> Snarl<BioNode> {
+    load_preset_into_snarl_with_waypoints(preset, catalog, hw, default_cpu_cores).0
+}
+
+pub fn load_preset_into_snarl_with_waypoints(
+    preset: &Preset,
+    catalog: &[ToolSummary],
+    hw: Option<&HostHardware>,
+    default_cpu_cores: Option<u32>,
+) -> (Snarl<BioNode>, HashMap<(OutPinId, InPinId), Vec<Pos2>>) {
     let mut snarl = Snarl::new();
+    let mut wire_waypoints: HashMap<(OutPinId, InPinId), Vec<Pos2>> = HashMap::new();
     let by_id: HashMap<&str, &ToolSummary> = catalog
         .iter()
         .map(|t| (t.manifest.id.as_str(), t))
@@ -217,23 +229,38 @@ pub fn load_preset_into_snarl(
             .iter()
             .position(|p| p.name == edge.to_port);
         if let (Some(out_idx), Some(in_idx)) = (src_out_idx, dst_in_idx) {
-            snarl.connect(
-                egui_snarl::OutPinId {
-                    node: src_nid,
-                    output: out_idx,
-                },
-                egui_snarl::InPinId {
-                    node: dst_nid,
-                    input: in_idx,
-                },
-            );
+            let out_pin = egui_snarl::OutPinId {
+                node: src_nid,
+                output: out_idx,
+            };
+            let in_pin = egui_snarl::InPinId {
+                node: dst_nid,
+                input: in_idx,
+            };
+            snarl.connect(out_pin, in_pin);
+            if !edge.waypoints.is_empty() {
+                let wps: Vec<Pos2> = edge
+                    .waypoints
+                    .iter()
+                    .filter(|p| p.x.is_finite() && p.y.is_finite())
+                    .map(|p| pos2(p.x * CRISP_SCALE, p.y * CRISP_SCALE))
+                    .collect();
+                if !wps.is_empty() {
+                    wire_waypoints.insert((out_pin, in_pin), wps);
+                }
+            }
         }
     }
 
-    snarl
+    (snarl, wire_waypoints)
 }
 
-pub fn snarl_to_preset(snarl: &Snarl<BioNode>, metadata: PresetMetadata) -> Preset {
+pub fn snarl_to_preset(
+    snarl: &Snarl<BioNode>,
+    metadata: PresetMetadata,
+    wire_waypoints: &HashMap<(OutPinId, InPinId), Vec<Pos2>>,
+    groups: &[PresetGroup],
+) -> Preset {
     let mut nodes = Vec::new();
     let mut layout = BTreeMap::new();
 
@@ -266,14 +293,40 @@ pub fn snarl_to_preset(snarl: &Snarl<BioNode>, metadata: PresetMetadata) -> Pres
             from_node.tool.manifest.ports.outputs.get(out_pin.output),
             to_node.tool.manifest.ports.inputs.get(in_pin.input),
         ) {
+            let waypoints = wire_waypoints
+                .get(&(out_pin, in_pin))
+                .map(|wps| {
+                    wps.iter()
+                        .filter(|p| p.x.is_finite() && p.y.is_finite())
+                        .map(|p| crate::models::NodePos {
+                            x: (p.x / CRISP_SCALE).round(),
+                            y: (p.y / CRISP_SCALE).round(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             edges.push(PresetEdge {
                 from_node: from_node.id.clone(),
                 from_port: out_port.name.clone(),
                 to_node: to_node.id.clone(),
                 to_port: in_port.name.clone(),
+                waypoints,
             });
         }
     }
+
+    let serialized_groups: Vec<PresetGroup> = groups
+        .iter()
+        .map(|g| PresetGroup {
+            id: g.id.clone(),
+            title: g.title.clone(),
+            color: g.color.clone(),
+            x: g.x.round(),
+            y: g.y.round(),
+            width: g.width.max(60.0).round(),
+            height: g.height.max(60.0).round(),
+        })
+        .collect();
 
     Preset {
         schema_version: "1.0".to_string(),
@@ -281,7 +334,42 @@ pub fn snarl_to_preset(snarl: &Snarl<BioNode>, metadata: PresetMetadata) -> Pres
         nodes,
         edges,
         layout: Some(layout),
+        groups: serialized_groups,
     }
+}
+
+pub fn add_canvas_group(
+    groups: &mut Vec<PresetGroup>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    title: &str,
+) -> usize {
+    let mut seq = groups.len() + 1;
+    let id = loop {
+        let cand = format!("segment_{seq}");
+        if !groups.iter().any(|g| g.id == cand) {
+            break cand;
+        }
+        seq += 1;
+    };
+    let color = GROUP_COLOR_NAMES[groups.len() % GROUP_COLOR_NAMES.len()].to_string();
+    let final_title = if title.trim().is_empty() {
+        format!("Stage {}", groups.len() + 1)
+    } else {
+        title.trim().to_string()
+    };
+    groups.push(PresetGroup {
+        id,
+        title: final_title,
+        color,
+        x: x.round(),
+        y: y.round(),
+        width: width.max(160.0).round(),
+        height: height.max(100.0).round(),
+    });
+    groups.len() - 1
 }
 
 /// Clone `source` into a fresh node with a unique ID offset slightly from the original.
@@ -652,6 +740,7 @@ fn find_magnetic_snap_target(
 
 struct GraphFrameCapture {
     to_global: TSTransform,
+    canvas_clip: Option<Rect>,
     painter: Option<Painter>,
     wire_slot: Option<ShapeIdx>,
     node_rects: HashMap<NodeId, Rect>,
@@ -667,6 +756,7 @@ impl Default for GraphFrameCapture {
     fn default() -> Self {
         Self {
             to_global: TSTransform::IDENTITY,
+            canvas_clip: None,
             painter: None,
             wire_slot: None,
             node_rects: HashMap::new(),
@@ -795,7 +885,6 @@ fn with_alpha(c: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 
-#[cfg(test)]
 fn segment_intersects_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
@@ -899,7 +988,6 @@ fn direct_wire_points(from: Pos2, to: Pos2) -> Vec<Pos2> {
     pts
 }
 
-#[cfg(test)]
 fn cmp_rect(a: &Rect, b: &Rect) -> std::cmp::Ordering {
     a.min
         .x
@@ -909,7 +997,6 @@ fn cmp_rect(a: &Rect, b: &Rect) -> std::cmp::Ordering {
         .then_with(|| a.max.y.total_cmp(&b.max.y))
 }
 
-#[cfg(test)]
 fn build_obstacle_islands(
     node_rects: &HashMap<NodeId, Rect>,
     exclude_a: NodeId,
@@ -922,12 +1009,13 @@ fn build_obstacle_islands(
         .iter()
         .filter(|(nid, _)| **nid != exclude_a && **nid != exclude_b)
         .filter_map(|(_, rect)| {
-            let expanded = rect.expand(pad);
-            if expanded.contains(from) || expanded.contains(to) {
-                None
-            } else {
-                Some(expanded)
+            if rect.contains(from) || rect.contains(to) {
+                return None;
             }
+            let candidates = [rect.expand(pad), rect.expand(4.0 * CRISP_SCALE), *rect];
+            candidates
+                .into_iter()
+                .find(|cand| !cand.contains(from) && !cand.contains(to))
         })
         .collect();
     islands.sort_by(cmp_rect);
@@ -955,7 +1043,6 @@ fn build_obstacle_islands(
     islands
 }
 
-#[cfg(test)]
 fn first_hit_obstacle(pts: &[Pos2], obstacles: &[Rect]) -> Option<Rect> {
     let mut best: Option<Rect> = None;
     for win in pts.windows(2) {
@@ -977,7 +1064,7 @@ fn first_hit_obstacle(pts: &[Pos2], obstacles: &[Rect]) -> Option<Rect> {
     best
 }
 
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn route_wire_points(
     from: Pos2,
     to: Pos2,
@@ -989,7 +1076,149 @@ pub fn route_wire_points(
     route_wire_points_with_hint(from, to, src_node, dst_node, lane_idx, node_rects, None).0
 }
 
-#[cfg(test)]
+pub fn route_custom_wire_points(from: Pos2, to: Pos2, waypoints: &[Pos2]) -> Vec<Pos2> {
+    if !from.x.is_finite() || !from.y.is_finite() || !to.x.is_finite() || !to.y.is_finite() {
+        return Vec::new();
+    }
+    let clean_mids: Vec<Pos2> = waypoints
+        .iter()
+        .copied()
+        .filter(|wp| wp.x.is_finite() && wp.y.is_finite())
+        .collect();
+    sample_smooth_spline(from, &clean_mids, to)
+}
+
+fn sample_smooth_spline(from: Pos2, mids: &[Pos2], to: Pos2) -> Vec<Pos2> {
+    if !from.x.is_finite() || !from.y.is_finite() || !to.x.is_finite() || !to.y.is_finite() {
+        return Vec::new();
+    }
+    let mut pts: Vec<Pos2> = Vec::with_capacity(mids.len() + 2);
+    pts.push(from);
+    for &p in mids {
+        if p.x.is_finite()
+            && p.y.is_finite()
+            && pts.last().map_or(true, |prev| prev.distance(p) >= 2.0 * CRISP_SCALE)
+        {
+            pts.push(p);
+        }
+    }
+    if pts.last().map_or(true, |prev| prev.distance(to) >= 1.0 * CRISP_SCALE) {
+        pts.push(to);
+    } else if pts.len() >= 2 {
+        *pts.last_mut().unwrap() = to;
+    }
+
+    if pts.len() <= 2 {
+        return direct_wire_points(from, to);
+    }
+
+    let n = pts.len();
+    let mut dirs: Vec<Vec2> = Vec::with_capacity(n);
+    for i in 0..n {
+        if i == 0 || i + 1 == n {
+            dirs.push(vec2(1.0, 0.0));
+        } else {
+            let v = pts[i + 1] - pts[i - 1];
+            let dir = if v.length_sq() > 1e-4 {
+                v.normalized()
+            } else {
+                let d = pts[i] - pts[i - 1];
+                if d.length_sq() > 1e-4 {
+                    d.normalized()
+                } else {
+                    vec2(1.0, 0.0)
+                }
+            };
+            dirs.push(dir);
+        }
+    }
+
+    let mut out = Vec::with_capacity(n * 24);
+    for i in 0..(n - 1) {
+        let p0 = pts[i];
+        let p3 = pts[i + 1];
+        let seg_len = p0.distance(p3);
+        if seg_len <= 1e-3 {
+            continue;
+        }
+        let handle = (seg_len * 0.36).min(140.0 * CRISP_SCALE);
+        let c1 = p0 + dirs[i] * handle;
+        let c2 = p3 - dirs[i + 1] * handle;
+        let steps = (seg_len / (8.0 * CRISP_SCALE)).round().clamp(14.0, 36.0) as usize;
+        sample_cubic_span(&mut out, p0, c1, c2, p3, steps);
+    }
+    out
+}
+
+fn sample_horizontal_arch(from: Pos2, mids: &[Pos2], to: Pos2) -> Vec<Pos2> {
+    if !from.x.is_finite() || !from.y.is_finite() || !to.x.is_finite() || !to.y.is_finite() {
+        return Vec::new();
+    }
+    let mut pts: Vec<Pos2> = Vec::with_capacity(mids.len() + 2);
+    pts.push(from);
+    for &p in mids {
+        if p.x.is_finite()
+            && p.y.is_finite()
+            && pts.last().map_or(true, |prev| prev.distance(p) >= 2.0 * CRISP_SCALE)
+        {
+            pts.push(p);
+        }
+    }
+    if pts.last().map_or(true, |prev| prev.distance(to) >= 1.0 * CRISP_SCALE) {
+        pts.push(to);
+    } else if pts.len() >= 2 {
+        *pts.last_mut().unwrap() = to;
+    }
+    if pts.len() <= 2 {
+        return direct_wire_points(from, to);
+    }
+    let mut out = Vec::with_capacity(pts.len() * 24);
+    for i in 0..(pts.len() - 1) {
+        let p0 = pts[i];
+        let p3 = pts[i + 1];
+        let seg_len = p0.distance(p3);
+        if seg_len <= 1e-3 {
+            continue;
+        }
+        let dx = (p3.x - p0.x).abs();
+        let h = (dx * 0.44)
+            .max(seg_len * 0.25)
+            .min(seg_len * 0.48)
+            .min(130.0 * CRISP_SCALE);
+        let dir = if p3.x >= p0.x { 1.0 } else { -1.0 };
+        let c1 = pos2(p0.x + dir * h, p0.y);
+        let c2 = pos2(p3.x - dir * h, p3.y);
+        let steps = (seg_len / (8.0 * CRISP_SCALE)).round().clamp(14.0, 36.0) as usize;
+        sample_cubic_span(&mut out, p0, c1, c2, p3, steps);
+    }
+    out
+}
+
+pub fn insert_waypoint_at_nearest_segment(
+    from: Pos2,
+    to: Pos2,
+    waypoints: &mut Vec<Pos2>,
+    pt: Pos2,
+) -> usize {
+    if waypoints.is_empty() {
+        waypoints.push(pt);
+        return 0;
+    }
+    let mut best_idx = waypoints.len();
+    let mut best_dist = f32::INFINITY;
+    for i in 0..=waypoints.len() {
+        let a = if i == 0 { from } else { waypoints[i - 1] };
+        let b = if i == waypoints.len() { to } else { waypoints[i] };
+        let d = dist_sq_point_segment(pt, a, b);
+        if d < best_dist {
+            best_dist = d;
+            best_idx = i;
+        }
+    }
+    waypoints.insert(best_idx, pt);
+    best_idx
+}
+
 pub fn route_wire_points_with_hint(
     from: Pos2,
     to: Pos2,
@@ -1002,66 +1231,67 @@ pub fn route_wire_points_with_hint(
     if !from.x.is_finite() || !from.y.is_finite() || !to.x.is_finite() || !to.y.is_finite() {
         return (Vec::new(), None);
     }
-    let pad = (18.0 + (lane_idx % 5) as f32 * 6.0) * CRISP_SCALE;
+    let detect_islands =
+        build_obstacle_islands(node_rects, src_node, dst_node, from, to, 6.0 * CRISP_SCALE);
+    let pad = (8.0 + (lane_idx % 4) as f32 * 3.5) * CRISP_SCALE;
     let islands = build_obstacle_islands(node_rects, src_node, dst_node, from, to, pad);
 
     if to.x >= from.x + 12.0 * CRISP_SCALE {
         let direct = direct_wire_points(from, to);
-        let Some(initial_obs) = first_hit_obstacle(&direct, &islands) else {
+        let Some(initial_obs) = first_hit_obstacle(&direct, &detect_islands) else {
             return (direct, None);
         };
+        let initial_expanded = first_hit_obstacle(&direct, &islands).unwrap_or(initial_obs);
 
         let mid_span_x = (from.x + to.x) * 0.5;
-        let x_lo = (from.x + 12.0 * CRISP_SCALE).min(mid_span_x);
-        let x_hi = (to.x - 12.0 * CRISP_SCALE).max(mid_span_x);
-        let clearance = 6.0 * CRISP_SCALE;
+        let x_lo = (from.x + 6.0 * CRISP_SCALE).min(mid_span_x);
+        let x_hi = (to.x - 6.0 * CRISP_SCALE).max(mid_span_x);
+        let clearance = 4.0 * CRISP_SCALE;
 
         let build_clump_candidate = |go_above: bool| -> (Vec<Pos2>, f32) {
-            let raw_lx = safe_clamp(initial_obs.min.x - 4.0 * CRISP_SCALE, x_lo, x_hi);
-            let raw_rx = safe_clamp(initial_obs.max.x + 4.0 * CRISP_SCALE, x_lo, x_hi);
+            let raw_lx = safe_clamp(initial_expanded.min.x - 6.0 * CRISP_SCALE, x_lo, x_hi);
+            let raw_rx = safe_clamp(initial_expanded.max.x + 6.0 * CRISP_SCALE, x_lo, x_hi);
             let mut clump_lx = raw_lx.min(raw_rx);
             let mut clump_rx = raw_lx.max(raw_rx);
             let mut clump_y = if go_above {
-                initial_obs.min.y - clearance
+                initial_expanded.min.y - clearance
             } else {
-                initial_obs.max.y + clearance
+                initial_expanded.max.y + clearance
             };
 
             let mut pts = Vec::new();
-            for _ in 0..6 {
-                let corners = [
-                    from,
-                    pos2(clump_lx, from.y),
-                    pos2(clump_lx, clump_y),
-                    pos2(clump_rx, clump_y),
-                    pos2(clump_rx, to.y),
-                    to,
-                ];
-                pts = sample_rounded_corridor(&corners, 32.0 * CRISP_SCALE);
+            for _ in 0..10 {
+                let arch_pts = if (clump_rx - clump_lx) <= 85.0 * CRISP_SCALE {
+                    vec![pos2((clump_lx + clump_rx) * 0.5, clump_y)]
+                } else {
+                    vec![pos2(clump_lx, clump_y), pos2(clump_rx, clump_y)]
+                };
+                pts = sample_horizontal_arch(from, &arch_pts, to);
                 let Some(hit) = first_hit_obstacle(&pts, &islands) else {
                     break;
                 };
-                let h_lx = safe_clamp(hit.min.x - 4.0 * CRISP_SCALE, x_lo, x_hi);
-                let h_rx = safe_clamp(hit.max.x + 4.0 * CRISP_SCALE, x_lo, x_hi);
+                let h_lx = safe_clamp(hit.min.x - 6.0 * CRISP_SCALE, x_lo, x_hi);
+                let h_rx = safe_clamp(hit.max.x + 6.0 * CRISP_SCALE, x_lo, x_hi);
                 let next_lx = clump_lx.min(h_lx.min(h_rx));
                 let next_rx = clump_rx.max(h_lx.max(h_rx));
-                let next_y = if go_above {
-                    clump_y.min(hit.min.y - clearance)
+                let step_y = if go_above {
+                    hit.min.y - clearance
                 } else {
-                    clump_y.max(hit.max.y + clearance)
+                    hit.max.y + clearance
                 };
-                if (next_lx - clump_lx).abs() < 0.5
-                    && (next_rx - clump_rx).abs() < 0.5
-                    && (next_y - clump_y).abs() < 0.5
-                {
-                    break;
-                }
+                let next_y = if go_above {
+                    clump_y.min(step_y) - 8.0 * CRISP_SCALE
+                } else {
+                    clump_y.max(step_y) + 8.0 * CRISP_SCALE
+                };
                 clump_lx = next_lx;
                 clump_rx = next_rx;
                 clump_y = next_y;
             }
-            let blocked_penalty = if first_hit_obstacle(&pts, &islands).is_some() {
+            let blocked_penalty = if first_hit_obstacle(&pts, &detect_islands).is_some() {
                 10_000.0
+            } else if first_hit_obstacle(&pts, &islands).is_some() {
+                500.0
             } else {
                 0.0
             };
@@ -1085,12 +1315,11 @@ pub fn route_wire_points_with_hint(
         }
     }
 
-    // Backward or vertical connection: overshoot-free rounded wrap corridor around nodes.
-    let stub = (24.0 + (lane_idx % 5) as f32 * 6.0) * CRISP_SCALE;
-    let out_x = from.x + stub;
-    let in_x = to.x - stub;
-    let corridor_min_x = in_x.min(from.x - stub);
-    let corridor_max_x = out_x.max(to.x + stub);
+    // Backward or vertical connection: smooth C1-continuous Cubic Bézier wrap loop around nodes.
+    let bulge = (24.0 + (lane_idx % 4) as f32 * 6.0) * CRISP_SCALE;
+    let h_loop = bulge / 0.75;
+    let corridor_min_x = to.x.min(from.x) - bulge - pad;
+    let corridor_max_x = from.x.max(to.x) + bulge + pad;
     let mut relevant: Vec<Rect> = node_rects
         .values()
         .copied()
@@ -1115,8 +1344,8 @@ pub fn route_wire_points_with_hint(
         if gap_bot - gap_top >= 2.0 * pad {
             let mid_y = (gap_top + gap_bot) * 0.5;
             let mid_rect = Rect::from_min_max(
-                pos2(corridor_min_x, mid_y - 4.0 * CRISP_SCALE),
-                pos2(corridor_max_x, mid_y + 4.0 * CRISP_SCALE),
+                pos2(corridor_min_x, mid_y - 6.0 * CRISP_SCALE),
+                pos2(corridor_max_x, mid_y + 6.0 * CRISP_SCALE),
             );
             if !relevant
                 .iter()
@@ -1127,7 +1356,7 @@ pub fn route_wire_points_with_hint(
         }
     }
 
-    let route_y = route_y_cands
+    let mut route_y = route_y_cands
         .into_iter()
         .min_by(|&a, &b| {
             let ca = (from.y - a).abs() + (to.y - a).abs();
@@ -1136,15 +1365,99 @@ pub fn route_wire_points_with_hint(
         })
         .unwrap_or(min_y);
 
-    let corners = [
-        from,
-        pos2(out_x, from.y),
-        pos2(out_x, route_y),
-        pos2(in_x, route_y),
-        pos2(in_x, to.y),
-        to,
-    ];
-    (sample_rounded_corridor(&corners, 28.0 * CRISP_SCALE), None)
+    let go_above_wrap = route_y < (from.y + to.y) * 0.5;
+    let bow_sign = if go_above_wrap { -1.0 } else { 1.0 };
+
+    let build_wrap_curve = |ry: f32| -> Vec<Pos2> {
+        let span_y_1 = (ry - from.y).abs();
+        let steps_1 = (span_y_1 / (8.0 * CRISP_SCALE)).round().clamp(14.0, 28.0) as usize;
+        let span_y_3 = (ry - to.y).abs();
+        let steps_3 = (span_y_3 / (8.0 * CRISP_SCALE)).round().clamp(14.0, 28.0) as usize;
+
+        let p_out = pos2(from.x, ry);
+        let p_in = pos2(to.x, ry);
+        let dx_mid = (from.x - to.x).abs();
+        let mut pts = Vec::with_capacity(steps_1 + steps_3 + 36);
+
+        sample_cubic_span(
+            &mut pts,
+            from,
+            pos2(from.x + h_loop, from.y),
+            pos2(from.x + h_loop, ry),
+            p_out,
+            steps_1,
+        );
+
+        if dx_mid > 60.0 * CRISP_SCALE {
+            let bow = (dx_mid * 0.045).clamp(6.0 * CRISP_SCALE, 16.0 * CRISP_SCALE) * bow_sign;
+            let mid_ret = pos2((from.x + to.x) * 0.5, ry + bow);
+            let h_half = (dx_mid * 0.22).clamp(16.0 * CRISP_SCALE, 120.0 * CRISP_SCALE);
+            let steps_2 = (dx_mid / (14.0 * CRISP_SCALE)).round().clamp(12.0, 24.0) as usize;
+            sample_cubic_span(
+                &mut pts,
+                p_out,
+                pos2(p_out.x - h_half, p_out.y),
+                pos2(mid_ret.x + h_half, mid_ret.y),
+                mid_ret,
+                steps_2,
+            );
+            sample_cubic_span(
+                &mut pts,
+                mid_ret,
+                pos2(mid_ret.x - h_half, mid_ret.y),
+                pos2(p_in.x + h_half, p_in.y),
+                p_in,
+                steps_2,
+            );
+        } else {
+            let h_mid = (dx_mid * 0.35).clamp(12.0 * CRISP_SCALE, 40.0 * CRISP_SCALE);
+            let steps_2 = 12_usize;
+            sample_cubic_span(
+                &mut pts,
+                p_out,
+                pos2(p_out.x - h_mid, p_out.y),
+                pos2(p_in.x + h_mid, p_in.y),
+                p_in,
+                steps_2,
+            );
+        }
+
+        sample_cubic_span(
+            &mut pts,
+            p_in,
+            pos2(to.x - h_loop, ry),
+            pos2(to.x - h_loop, to.y),
+            to,
+            steps_3,
+        );
+        pts
+    };
+
+    let mut pts = build_wrap_curve(route_y);
+    let mut wrap_obs = islands.clone();
+    if let Some(src_r) = node_rects.get(&src_node) {
+        wrap_obs.push(src_r.shrink(2.0 * CRISP_SCALE));
+    }
+    if let Some(dst_r) = node_rects.get(&dst_node) {
+        wrap_obs.push(dst_r.shrink(2.0 * CRISP_SCALE));
+    }
+    for _ in 0..6 {
+        let mid_slice = if pts.len() > 6 {
+            &pts[3..pts.len() - 3]
+        } else {
+            &pts[..]
+        };
+        let Some(hit) = first_hit_obstacle(mid_slice, &wrap_obs) else {
+            break;
+        };
+        route_y = if go_above_wrap {
+            route_y.min(hit.min.y - 8.0 * CRISP_SCALE) - 4.0 * CRISP_SCALE
+        } else {
+            route_y.max(hit.max.y + 8.0 * CRISP_SCALE) + 4.0 * CRISP_SCALE
+        };
+        pts = build_wrap_curve(route_y);
+    }
+    (pts, None)
 }
 
 #[cfg(test)]
@@ -1354,6 +1667,55 @@ fn polyline_distance(p: Pos2, pts: &[Pos2]) -> f32 {
         .sqrt()
 }
 
+fn closest_point_on_polyline(p: Pos2, pts: &[Pos2]) -> Option<Pos2> {
+    if pts.len() < 2 || !p.x.is_finite() || !p.y.is_finite() {
+        return None;
+    }
+    let mut best_d2 = f32::INFINITY;
+    let mut best_pt = None;
+    for w in pts.windows(2) {
+        let a = w[0];
+        let b = w[1];
+        let ab = b - a;
+        let len2 = ab.length_sq();
+        let cand = if len2 <= 1e-6 {
+            a
+        } else {
+            let t = safe_clamp((p - a).dot(ab) / len2, 0.0, 1.0);
+            a + ab * t
+        };
+        let d2 = p.distance_sq(cand);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_pt = Some(cand);
+        }
+    }
+    best_pt
+}
+
+#[derive(Clone, Copy)]
+struct ActiveWireBendDrag {
+    out_pin: OutPinId,
+    in_pin: InPinId,
+    wp_idx: usize,
+}
+
+#[derive(Clone, Copy)]
+struct WireContextMenuState {
+    out_pin: OutPinId,
+    in_pin: InPinId,
+    graph_pos: Pos2,
+    screen_pos: Pos2,
+    just_opened: bool,
+}
+
+#[derive(Clone, Copy)]
+struct GroupEditorState {
+    group_idx: usize,
+    screen_pos: Pos2,
+    just_opened: bool,
+}
+
 pub struct BioViewer<'a> {
     pub snarl_id: egui::Id,
     pub palette: Palette,
@@ -1363,6 +1725,8 @@ pub struct BioViewer<'a> {
     pub selected_node: &'a mut Option<NodeId>,
     pub banner: &'a mut Option<(bool, String)>,
     pub next_counter: &'a mut usize,
+    pub wire_waypoints: &'a mut HashMap<(OutPinId, InPinId), Vec<Pos2>>,
+    pub groups: &'a mut Vec<PresetGroup>,
     capture: Rc<RefCell<GraphFrameCapture>>,
 }
 
@@ -1376,6 +1740,8 @@ impl<'a> BioViewer<'a> {
         selected_node: &'a mut Option<NodeId>,
         banner: &'a mut Option<(bool, String)>,
         next_counter: &'a mut usize,
+        wire_waypoints: &'a mut HashMap<(OutPinId, InPinId), Vec<Pos2>>,
+        groups: &'a mut Vec<PresetGroup>,
     ) -> Self {
         Self {
             snarl_id,
@@ -1386,27 +1752,57 @@ impl<'a> BioViewer<'a> {
             selected_node,
             banner,
             next_counter,
+            wire_waypoints,
+            groups,
             capture: Rc::new(RefCell::new(GraphFrameCapture::default())),
         }
     }
 
-    fn ensure_routed_wires(snarl: &Snarl<BioNode>, cap: &mut GraphFrameCapture) {
+    fn ensure_routed_wires(
+        snarl: &Snarl<BioNode>,
+        cap: &mut GraphFrameCapture,
+        wire_waypoints: &HashMap<(OutPinId, InPinId), Vec<Pos2>>,
+    ) {
         if !cap.routed_wires.is_empty() {
             return;
         }
         let mut wires: Vec<(OutPinId, InPinId)> = snarl.wires().collect();
         wires.sort_by_key(|&(o, i)| (o.node, o.output, i.node, i.input));
+        let active_set: HashSet<(OutPinId, InPinId)> = wires.iter().copied().collect();
+        cap.side_hints.retain(|k, _| active_set.contains(k));
 
-        for (out_pin, in_pin) in wires {
+        for (lane_idx, &(out_pin, in_pin)) in wires.iter().enumerate() {
             let (Some(&from_pin), Some(&to_pin)) =
                 (cap.out_pins.get(&out_pin), cap.in_pins.get(&in_pin))
             else {
                 continue;
             };
-            let pts = direct_wire_points(from_pin.pos, to_pin.pos);
+            let pts = if let Some(wps) = wire_waypoints
+                .get(&(out_pin, in_pin))
+                .filter(|v| !v.is_empty())
+            {
+                cap.side_hints.remove(&(out_pin, in_pin));
+                route_custom_wire_points(from_pin.pos, to_pin.pos, wps)
+            } else {
+                let prev_hint = cap.side_hints.get(&(out_pin, in_pin)).copied();
+                let (routed, next_hint) = route_wire_points_with_hint(
+                    from_pin.pos,
+                    to_pin.pos,
+                    out_pin.node,
+                    in_pin.node,
+                    lane_idx,
+                    &cap.node_rects,
+                    prev_hint,
+                );
+                if let Some(h) = next_hint {
+                    cap.side_hints.insert((out_pin, in_pin), h);
+                } else {
+                    cap.side_hints.remove(&(out_pin, in_pin));
+                }
+                routed
+            };
             cap.routed_wires.push((out_pin, in_pin, from_pin.color, pts));
         }
-        cap.side_hints.clear();
     }
 
     fn hovered_wire_at(ptr: Pos2, cap: &GraphFrameCapture) -> Option<(OutPinId, InPinId)> {
@@ -1428,11 +1824,17 @@ impl<'a> BioViewer<'a> {
         ctx: &egui::Context,
         snarl: &mut Snarl<BioNode>,
     ) -> TSTransform {
+        let active_wires: HashSet<(OutPinId, InPinId)> = snarl.wires().collect();
+        self.wire_waypoints
+            .retain(|k, wps| active_wires.contains(k) && !wps.is_empty());
+
         let mut cap = self.capture.borrow_mut();
-        Self::ensure_routed_wires(snarl, &mut cap);
+        Self::ensure_routed_wires(snarl, &mut cap, self.wire_waypoints);
         let to_global = cap.to_global;
-        let pointer_graph = if to_global.scaling.is_finite() && to_global.scaling.abs() > 1e-6 {
-            ctx.input(|i| i.pointer.latest_pos())
+        let has_valid_inv = to_global.scaling.is_finite() && to_global.scaling.abs() > 1e-6;
+        let pointer_screen = ctx.input(|i| i.pointer.latest_pos());
+        let pointer_graph = if has_valid_inv {
+            pointer_screen
                 .map(|p| to_global.inverse() * p)
                 .filter(|p| p.x.is_finite() && p.y.is_finite())
         } else {
@@ -1455,13 +1857,190 @@ impl<'a> BioViewer<'a> {
             }
         }
 
+        let grp_menu_key = self.snarl_id.with("grp_editor");
+        let grp_rect_key = self.snarl_id.with("grp_editor_rect");
+        let mut grp_editor = ctx.data(|d| d.get_temp::<GroupEditorState>(grp_menu_key));
+        let grp_editor_rect = if grp_editor.is_some() {
+            ctx.data(|d| d.get_temp::<Rect>(grp_rect_key))
+        } else {
+            None
+        };
+        let pointer_blocked_by_grp_popup = grp_editor.is_some()
+            && grp_editor_rect.map_or(true, |r| {
+                pointer_screen.map_or(false, |p| r.expand(4.0).contains(p))
+            });
+
+        let canvas_screen = cap
+            .canvas_clip
+            .map(|r| Rect::from_min_max(to_global * r.min, to_global * r.max))
+            .unwrap_or_else(|| ctx.content_rect());
+        let port_legend_rect =
+            ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("localbiolab_port_legend_rect")));
+        let canvas_toolbar_rect =
+            ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("localbiolab_canvas_toolbar_rect")));
+        let hud_rects: [Option<Rect>; 2] = [port_legend_rect, canvas_toolbar_rect];
+        let in_hud = |pt: Pos2| hud_rects.iter().flatten().any(|r| r.expand(2.0).contains(pt));
+        let pointer_in_hud =
+            pointer_screen.map_or(false, |p| !canvas_screen.contains(p) || in_hud(p));
+
+        // Interactive draggable waypoint handles for user-segmented wires.
+        let drag_key = self.snarl_id.with("active_wp_drag");
+        let mut next_wp_drag = if has_valid_inv && ctx.input(|i| i.pointer.primary_down()) {
+            ctx.data(|d| d.get_temp::<ActiveWireBendDrag>(drag_key))
+        } else {
+            None
+        };
+        let mut wp_hovered_or_dragged = false;
+        if let Some(drag) = next_wp_drag {
+            if let (Some(wps), Some(ptr_s)) = (
+                self.wire_waypoints.get_mut(&(drag.out_pin, drag.in_pin)),
+                pointer_screen,
+            ) {
+                if drag.wp_idx < wps.len() {
+                    let next_g = to_global.inverse() * ptr_s;
+                    if next_g.x.is_finite() && next_g.y.is_finite() {
+                        wps[drag.wp_idx] = next_g;
+                        wp_hovered_or_dragged = true;
+                        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                        ctx.request_repaint();
+                    }
+                } else {
+                    next_wp_drag = None;
+                }
+            } else {
+                next_wp_drag = None;
+            }
+        }
+        let mut wp_to_remove: Option<((OutPinId, InPinId), usize)> = None;
+        if !self.wire_waypoints.is_empty() && has_valid_inv {
+            let mut keys: Vec<(OutPinId, InPinId)> = self.wire_waypoints.keys().copied().collect();
+            keys.sort_by_key(|&(o, i)| (o.node, o.output, i.node, i.input));
+            let hit_r = 10.0_f32;
+            let inv = to_global.inverse();
+
+            for key in keys {
+                let wire_color = cap
+                    .out_pins
+                    .get(&key.0)
+                    .map(|p| p.color)
+                    .unwrap_or(self.palette.accent);
+                let Some(wps) = self.wire_waypoints.get_mut(&key) else {
+                    continue;
+                };
+                for (wp_idx, wp) in wps.iter_mut().enumerate() {
+                    let scr = to_global * *wp;
+                    if !scr.x.is_finite() || !scr.y.is_finite() {
+                        continue;
+                    }
+                    let is_active_this = next_wp_drag
+                        .map_or(false, |d| d.out_pin == key.0 && d.in_pin == key.1 && d.wp_idx == wp_idx);
+                    if !canvas_screen.contains(scr)
+                        || in_hud(scr)
+                        || grp_editor_rect.map_or(false, |r| r.expand(4.0).contains(scr))
+                        || (!is_active_this
+                            && cap
+                                .node_rects
+                                .values()
+                                .any(|nr| nr.expand(4.0 * CRISP_SCALE).contains(*wp)))
+                    {
+                        continue;
+                    }
+                    let area_id = self.snarl_id.with(("wire_wp", key.0, key.1, wp_idx));
+                    egui::Area::new(area_id)
+                        .order(Order::Middle)
+                        .fixed_pos(scr - vec2(hit_r, hit_r))
+                        .show(ctx, |ui| {
+                            let (hrect, resp) = ui.allocate_exact_size(
+                                vec2(hit_r * 2.0, hit_r * 2.0),
+                                egui::Sense::click_and_drag(),
+                            );
+                            if resp.is_pointer_button_down_on()
+                                && ctx.input(|i| i.pointer.primary_pressed())
+                            {
+                                next_wp_drag = Some(ActiveWireBendDrag {
+                                    out_pin: key.0,
+                                    in_pin: key.1,
+                                    wp_idx,
+                                });
+                            }
+                            if resp.dragged() {
+                                wp_hovered_or_dragged = true;
+                                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                                if let Some(ptr_s) = ctx.input(|i| i.pointer.latest_pos()) {
+                                    let next_g = inv * ptr_s;
+                                    if next_g.x.is_finite() && next_g.y.is_finite() {
+                                        *wp = next_g;
+                                        ctx.request_repaint();
+                                    }
+                                }
+                            } else if resp.hovered() || is_active_this {
+                                wp_hovered_or_dragged = true;
+                                ctx.set_cursor_icon(if is_active_this {
+                                    egui::CursorIcon::Grabbing
+                                } else {
+                                    egui::CursorIcon::Grab
+                                });
+                            }
+
+                            if resp.double_clicked() || resp.secondary_clicked() {
+                                wp_to_remove = Some((key, wp_idx));
+                            }
+
+                            let highlighted = resp.hovered() || resp.dragged() || is_active_this;
+                            let p = ui.painter();
+                            if highlighted {
+                                let vis_r = 5.0;
+                                p.circle_filled(
+                                    hrect.center(),
+                                    vis_r + 1.4,
+                                    with_alpha(self.palette.bg_canvas, 210),
+                                );
+                                p.circle_filled(hrect.center(), vis_r, with_alpha(wire_color, 235));
+                                p.circle_stroke(
+                                    hrect.center(),
+                                    vis_r,
+                                    Stroke::new(1.2_f32, with_alpha(self.palette.ink, 175)),
+                                );
+                            } else {
+                                let vis_r = 2.8;
+                                p.circle_filled(
+                                    hrect.center(),
+                                    vis_r + 1.0,
+                                    with_alpha(self.palette.bg_canvas, 180),
+                                );
+                                p.circle_filled(hrect.center(), vis_r, with_alpha(wire_color, 130));
+                            }
+                            resp.on_hover_text(
+                                "Drag to move bend  •  Double-click or right-click to remove",
+                            );
+                        });
+                }
+            }
+        }
+        if let Some((key, idx)) = wp_to_remove {
+            if let Some(wps) = self.wire_waypoints.get_mut(&key) {
+                if idx < wps.len() {
+                    wps.remove(idx);
+                }
+                if wps.is_empty() {
+                    self.wire_waypoints.remove(&key);
+                }
+            }
+            ctx.request_repaint();
+        }
+
         let any_pin_dragging = active_drag.is_some();
-        let hovered_wire = if !any_pin_dragging {
+        let hovered_wire = if !any_pin_dragging
+            && !wp_hovered_or_dragged
+            && !pointer_blocked_by_grp_popup
+            && !pointer_in_hud
+            && grp_editor.is_none()
+        {
             pointer_graph.and_then(|ptr| Self::hovered_wire_at(ptr, &cap))
         } else {
             None
         };
-        if hovered_wire.is_some() {
+        if hovered_wire.is_some() && !wp_hovered_or_dragged {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
@@ -1564,44 +2143,239 @@ impl<'a> BioViewer<'a> {
 
         let fg_painter = ctx.layer_painter(LayerId::new(Order::Foreground, self.snarl_id.with("wire_fg")));
 
-        // Hovered wire port-to-port tooltip pill + right-click disconnect
-        let mut disconnect_target: Option<(OutPinId, InPinId)> = None;
+        let menu_key = self.snarl_id.with("wire_ctx_menu");
+        let mut wire_menu = ctx.data(|d| d.get_temp::<WireContextMenuState>(menu_key));
+
+        // Hovered wire actions: direct drag-to-bend (+) handle, double-click to segment, right-click menu, tooltip
         if let Some((out_pin, in_pin)) = hovered_wire {
-            if ctx.input(|i| i.pointer.secondary_clicked()) {
-                disconnect_target = Some((out_pin, in_pin));
+            if wire_menu.is_none() && next_wp_drag.is_none() && has_valid_inv {
+                if let (Some(ptr_g), Some(from_pin), Some(to_pin)) =
+                    (pointer_graph, cap.out_pins.get(&out_pin), cap.in_pins.get(&in_pin))
+                {
+                    let wire_entry = cap
+                        .routed_wires
+                        .iter()
+                        .find(|(o, i, _, _)| *o == out_pin && *i == in_pin);
+                    if let Some((_, _, wire_col, pts)) = wire_entry {
+                        if let Some(snap_g) = closest_point_on_polyline(ptr_g, pts) {
+                            let scr_pt = to_global * snap_g;
+                            let near_end = scr_pt.distance(to_global * from_pin.pos) < 18.0
+                                || scr_pt.distance(to_global * to_pin.pos) < 18.0;
+                            let near_wp = self
+                                .wire_waypoints
+                                .get(&(out_pin, in_pin))
+                                .map_or(false, |wps| {
+                                    wps.iter().any(|wp| scr_pt.distance(to_global * *wp) < 18.0)
+                                });
+                            if !near_end
+                                && !near_wp
+                                && scr_pt.x.is_finite()
+                                && scr_pt.y.is_finite()
+                                && canvas_screen.contains(scr_pt)
+                                && !in_hud(scr_pt)
+                                && !cap
+                                    .node_rects
+                                    .values()
+                                    .any(|nr| nr.expand(4.0 * CRISP_SCALE).contains(snap_g))
+                            {
+                                let handle_r = 11.0_f32;
+                                egui::Area::new(self.snarl_id.with("wire_add_bend_handle"))
+                                    .order(Order::Middle)
+                                    .fixed_pos(scr_pt - vec2(handle_r, handle_r))
+                                    .show(ctx, |ui| {
+                                        let (hrect, resp) = ui.allocate_exact_size(
+                                            vec2(handle_r * 2.0, handle_r * 2.0),
+                                            egui::Sense::click_and_drag(),
+                                        );
+                                        if resp.hovered() {
+                                            wp_hovered_or_dragged = true;
+                                            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                                        }
+                                        let p = ui.painter();
+                                        let c = hrect.center();
+                                        let r = if resp.hovered() { 6.5 } else { 5.5 };
+                                        p.circle_filled(
+                                            c,
+                                            r,
+                                            with_alpha(self.palette.bg_surface, 225),
+                                        );
+                                        p.circle_stroke(
+                                            c,
+                                            r,
+                                            Stroke::new(1.2_f32, with_alpha(*wire_col, 190)),
+                                        );
+                                        let arm = 2.8;
+                                        let cross_col = with_alpha(*wire_col, 210);
+                                        p.line_segment(
+                                            [c - vec2(arm, 0.0), c + vec2(arm, 0.0)],
+                                            Stroke::new(1.3_f32, cross_col),
+                                        );
+                                        p.line_segment(
+                                            [c - vec2(0.0, arm), c + vec2(0.0, arm)],
+                                            Stroke::new(1.3_f32, cross_col),
+                                        );
+                                        if resp.is_pointer_button_down_on()
+                                            && ctx.input(|i| i.pointer.primary_pressed())
+                                        {
+                                            let wps = self
+                                                .wire_waypoints
+                                                .entry((out_pin, in_pin))
+                                                .or_default();
+                                            let mut insert_pt = snap_g;
+                                            if let Some(ptr_s) = pointer_screen {
+                                                let cur_g = to_global.inverse() * ptr_s;
+                                                if cur_g.x.is_finite() && cur_g.y.is_finite() {
+                                                    insert_pt = cur_g;
+                                                }
+                                            }
+                                            let wp_idx = insert_waypoint_at_nearest_segment(
+                                                from_pin.pos,
+                                                to_pin.pos,
+                                                wps,
+                                                insert_pt,
+                                            );
+                                            next_wp_drag = Some(ActiveWireBendDrag {
+                                                out_pin,
+                                                in_pin,
+                                                wp_idx,
+                                            });
+                                            wp_hovered_or_dragged = true;
+                                            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                                            ctx.request_repaint();
+                                        }
+                                    });
+                            }
+                        }
+                    }
+                }
             }
 
-            let ptr_screen = ctx.input(|i| i.pointer.latest_pos());
-            if let (Some(src), Some(dst), Some(ptr_s)) =
-                (snarl.get_node(out_pin.node), snarl.get_node(in_pin.node), ptr_screen)
+            if ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary)) {
+                if let (Some(ptr_g), Some(from_pin), Some(to_pin)) =
+                    (pointer_graph, cap.out_pins.get(&out_pin), cap.in_pins.get(&in_pin))
+                {
+                    let wps = self.wire_waypoints.entry((out_pin, in_pin)).or_default();
+                    insert_waypoint_at_nearest_segment(from_pin.pos, to_pin.pos, wps, ptr_g);
+                    wire_menu = None;
+                    ctx.request_repaint();
+                }
+            } else if ctx.input(|i| i.pointer.secondary_clicked()) {
+                if let (Some(ptr_g), Some(ptr_s)) = (pointer_graph, pointer_screen) {
+                    wire_menu = Some(WireContextMenuState {
+                        out_pin,
+                        in_pin,
+                        graph_pos: ptr_g,
+                        screen_pos: ptr_s,
+                        just_opened: true,
+                    });
+                }
+            }
+
+            if wire_menu.is_none() && next_wp_drag.is_none() {
+                if let (Some(src), Some(dst), Some(ptr_s)) =
+                    (snarl.get_node(out_pin.node), snarl.get_node(in_pin.node), pointer_screen)
+                {
+                    if let (Some(op), Some(ip)) = (
+                        src.tool.manifest.ports.outputs.get(out_pin.output),
+                        dst.tool.manifest.ports.inputs.get(in_pin.input),
+                    ) {
+                        let pt = resolve_output_port_type(op, &src.parameters);
+                        let tip = format!(
+                            "{} -> {} ({pt})  •  Drag + to bend  •  Right-click for options",
+                            op.label, ip.label
+                        );
+                        let galley = fg_painter.layout_no_wrap(
+                            tip,
+                            FontId::proportional(11.5),
+                            self.palette.ink,
+                        );
+                        let pad = vec2(10.0, 5.0);
+                        let tip_rect = Rect::from_min_size(
+                            ptr_s + vec2(14.0, -28.0),
+                            galley.size() + pad * 2.0,
+                        );
+                        fg_painter.rect(
+                            tip_rect,
+                            6.0,
+                            with_alpha(self.palette.bg_surface, 240),
+                            Stroke::new(1.0_f32, self.palette.border),
+                            egui::StrokeKind::Outside,
+                        );
+                        fg_painter.galley(tip_rect.min + pad, galley, self.palette.ink);
+                    }
+                }
+            }
+        }
+
+        let mut disconnect_target: Option<(OutPinId, InPinId)> = None;
+        if let Some(mut menu) = wire_menu {
+            if !active_wires.contains(&(menu.out_pin, menu.in_pin))
+                || ctx.input(|i| i.key_pressed(egui::Key::Escape))
             {
-                if let (Some(op), Some(ip)) = (
-                    src.tool.manifest.ports.outputs.get(out_pin.output),
-                    dst.tool.manifest.ports.inputs.get(in_pin.input),
-                ) {
-                    let pt = resolve_output_port_type(op, &src.parameters);
-                    let tip = format!(
-                        "{} -> {} ({pt})  •  Right-click to disconnect",
-                        op.label, ip.label
-                    );
-                    let galley = fg_painter.layout_no_wrap(
-                        tip,
-                        FontId::proportional(11.5),
-                        self.palette.ink,
-                    );
-                    let pad = vec2(10.0, 5.0);
-                    let tip_rect = Rect::from_min_size(
-                        ptr_s + vec2(14.0, -28.0),
-                        galley.size() + pad * 2.0,
-                    );
-                    fg_painter.rect(
-                        tip_rect,
-                        6.0,
-                        with_alpha(self.palette.bg_surface, 240),
-                        Stroke::new(1.0_f32, self.palette.border),
-                        egui::StrokeKind::Outside,
-                    );
-                    fg_painter.galley(tip_rect.min + pad, galley, self.palette.ink);
+                wire_menu = None;
+            } else {
+                let mut close_menu = false;
+                let has_custom = self
+                    .wire_waypoints
+                    .get(&(menu.out_pin, menu.in_pin))
+                    .map_or(false, |v| !v.is_empty());
+                let area_resp = egui::Area::new(self.snarl_id.with("wire_ctx_popup"))
+                    .order(Order::Foreground)
+                    .fixed_pos(menu.screen_pos + vec2(4.0, 4.0))
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(self.palette.bg_panel)
+                            .stroke(Stroke::new(1.0_f32, self.palette.border))
+                            .corner_radius(8)
+                            .inner_margin(Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_min_width(172.0);
+                                if ui.button("Add bend point here").clicked() {
+                                    if let (Some(from_pin), Some(to_pin)) = (
+                                        cap.out_pins.get(&menu.out_pin),
+                                        cap.in_pins.get(&menu.in_pin),
+                                    ) {
+                                        let wps = self
+                                            .wire_waypoints
+                                            .entry((menu.out_pin, menu.in_pin))
+                                            .or_default();
+                                        insert_waypoint_at_nearest_segment(
+                                            from_pin.pos,
+                                            to_pin.pos,
+                                            wps,
+                                            menu.graph_pos,
+                                        );
+                                        ctx.request_repaint();
+                                    }
+                                    close_menu = true;
+                                }
+                                if has_custom && ui.button("Reset to auto-route").clicked() {
+                                    self.wire_waypoints.remove(&(menu.out_pin, menu.in_pin));
+                                    close_menu = true;
+                                    ctx.request_repaint();
+                                }
+                                ui.separator();
+                                if ui
+                                    .button(
+                                        RichText::new("Disconnect wire")
+                                            .color(self.palette.error),
+                                    )
+                                    .clicked()
+                                {
+                                    disconnect_target = Some((menu.out_pin, menu.in_pin));
+                                    close_menu = true;
+                                }
+                            });
+                    });
+                let menu_rect = area_resp.response.rect;
+                let clicked_outside = !menu.just_opened
+                    && ctx.input(|i| i.pointer.any_pressed())
+                    && pointer_screen.map_or(true, |p| !menu_rect.expand(4.0).contains(p));
+                menu.just_opened = false;
+                if close_menu || clicked_outside {
+                    wire_menu = None;
+                } else {
+                    wire_menu = Some(menu);
                 }
             }
         }
@@ -1694,6 +2468,277 @@ impl<'a> BioViewer<'a> {
         let updated_hints = cap.side_hints.clone();
         drop(cap);
 
+        let mut grp_ui_active = grp_editor.is_some();
+        let mut grp_to_delete: Option<usize> = None;
+
+        if !self.groups.is_empty() && has_valid_inv {
+            for g_idx in 0..self.groups.len() {
+                let (gid, gtitle, gcol, gr) = {
+                    let g = &self.groups[g_idx];
+                    (
+                        g.id.clone(),
+                        g.title.clone(),
+                        group_accent_color(&g.color),
+                        Rect::from_min_size(
+                            pos2(g.x * CRISP_SCALE, g.y * CRISP_SCALE),
+                            vec2(g.width * CRISP_SCALE, g.height * CRISP_SCALE),
+                        ),
+                    )
+                };
+                let hdr_screen =
+                    to_global * pos2(gr.min.x + 8.0 * CRISP_SCALE, gr.min.y + 4.0 * CRISP_SCALE);
+                if hdr_screen.x.is_finite()
+                    && hdr_screen.y.is_finite()
+                    && canvas_screen.expand(48.0).contains(hdr_screen)
+                    && !in_hud(hdr_screen)
+                {
+                    let hdr_hover_key = self.snarl_id.with(("grp_hdr_hover", gid.clone()));
+                    let prev_hdr_hovered =
+                        ctx.data(|d| d.get_temp::<bool>(hdr_hover_key).unwrap_or(false));
+                    let editing_this = grp_editor.map_or(false, |e| e.group_idx == g_idx);
+
+                    let hdr_area_resp = egui::Area::new(self.snarl_id.with(("grp_hdr", gid.clone())))
+                        .order(Order::Middle)
+                        .fixed_pos(hdr_screen)
+                        .constrain_to(canvas_screen)
+                        .show(ctx, |ui| {
+                            egui::Frame::new()
+                                .fill(with_alpha(self.palette.bg_panel, 232))
+                                .stroke(Stroke::new(1.0_f32, with_alpha(gcol, 175)))
+                                .corner_radius(6)
+                                .inner_margin(Margin::symmetric(7, 3))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        let (dot_r, _) = ui.allocate_exact_size(
+                                            vec2(8.0, 8.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(dot_r.center(), 4.0, gcol);
+
+                                        let lbl_text = if gtitle.trim().is_empty() {
+                                            "Segment"
+                                        } else {
+                                            gtitle.as_str()
+                                        };
+                                        let lbl_resp = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(lbl_text)
+                                                        .font(semibold_font(11.5))
+                                                        .color(self.palette.ink),
+                                                )
+                                                .selectable(false)
+                                                .sense(egui::Sense::click_and_drag()),
+                                            )
+                                            .on_hover_text(
+                                                "Drag to move segment  •  Right-click to edit",
+                                            );
+                                        if lbl_resp.dragged() {
+                                            grp_ui_active = true;
+                                            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                                            let delta_g = lbl_resp.drag_delta() / to_global.scaling;
+                                            if delta_g.x.is_finite() && delta_g.y.is_finite() {
+                                                let g = &mut self.groups[g_idx];
+                                                g.x += delta_g.x / CRISP_SCALE;
+                                                g.y += delta_g.y / CRISP_SCALE;
+                                                ctx.request_repaint();
+                                            }
+                                        } else if lbl_resp.hovered() {
+                                            grp_ui_active = true;
+                                            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                                        }
+                                        if lbl_resp.secondary_clicked() || lbl_resp.double_clicked()
+                                        {
+                                            grp_ui_active = true;
+                                            grp_editor = Some(GroupEditorState {
+                                                group_idx: g_idx,
+                                                screen_pos: lbl_resp.rect.left_bottom()
+                                                    + vec2(0.0, 4.0),
+                                                just_opened: true,
+                                            });
+                                        }
+
+                                        if prev_hdr_hovered || editing_this {
+                                            let edit_resp = ui
+                                                .small_button("Edit")
+                                                .on_hover_text(
+                                                    "Rename, recolor, or remove segment",
+                                                );
+                                            if edit_resp.hovered() {
+                                                grp_ui_active = true;
+                                            }
+                                            if edit_resp.clicked() {
+                                                grp_ui_active = true;
+                                                grp_editor = Some(GroupEditorState {
+                                                    group_idx: g_idx,
+                                                    screen_pos: edit_resp.rect.left_bottom()
+                                                        + vec2(0.0, 4.0),
+                                                    just_opened: true,
+                                                });
+                                            }
+                                        }
+                                    });
+                                });
+                        });
+                    let cur_hdr_hovered = pointer_screen
+                        .map_or(false, |p| hdr_area_resp.response.rect.expand(4.0).contains(p));
+                    if cur_hdr_hovered {
+                        grp_ui_active = true;
+                    }
+                    ctx.data_mut(|d| {
+                        d.insert_temp(hdr_hover_key, cur_hdr_hovered);
+                    });
+                }
+
+                let grip_corner = to_global * gr.max;
+                if grip_corner.x.is_finite()
+                    && grip_corner.y.is_finite()
+                    && canvas_screen.contains(grip_corner)
+                    && !in_hud(grip_corner)
+                {
+                    egui::Area::new(self.snarl_id.with(("grp_resize", gid)))
+                        .order(Order::Middle)
+                        .fixed_pos(grip_corner - vec2(15.0, 15.0))
+                        .constrain_to(canvas_screen)
+                        .show(ctx, |ui| {
+                            let (rrect, rresp) = ui.allocate_exact_size(
+                                vec2(15.0, 15.0),
+                                egui::Sense::drag(),
+                            );
+                            if rresp.dragged() {
+                                grp_ui_active = true;
+                                ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                                let delta_g = rresp.drag_delta() / to_global.scaling;
+                                if delta_g.x.is_finite() && delta_g.y.is_finite() {
+                                    let g = &mut self.groups[g_idx];
+                                    g.width = (g.width + delta_g.x / CRISP_SCALE).max(160.0);
+                                    g.height = (g.height + delta_g.y / CRISP_SCALE).max(100.0);
+                                    ctx.request_repaint();
+                                }
+                            } else if rresp.hovered() {
+                                grp_ui_active = true;
+                                ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                            }
+                            let p = ui.painter();
+                            let br = rrect.max - vec2(3.0, 3.0);
+                            let s_col = with_alpha(
+                                gcol,
+                                if rresp.hovered() || rresp.dragged() { 245 } else { 170 },
+                            );
+                            p.line_segment(
+                                [br - vec2(8.0, 0.0), br],
+                                Stroke::new(1.8_f32, s_col),
+                            );
+                            p.line_segment(
+                                [br - vec2(0.0, 8.0), br],
+                                Stroke::new(1.8_f32, s_col),
+                            );
+                            p.line_segment(
+                                [br - vec2(5.0, 3.0), br - vec2(3.0, 3.0)],
+                                Stroke::new(1.4_f32, s_col),
+                            );
+                            rresp.on_hover_text("Drag to resize segment");
+                        });
+                }
+            }
+        }
+
+        let mut next_grp_rect: Option<Rect> = None;
+        if let Some(mut ed) = grp_editor {
+            if ed.group_idx >= self.groups.len() || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                grp_editor = None;
+            } else {
+                let mut close_ed = false;
+                let area_resp = egui::Area::new(self.snarl_id.with("grp_editor_popup"))
+                    .order(Order::Foreground)
+                    .fixed_pos(ed.screen_pos)
+                    .constrain_to(ctx.content_rect())
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(self.palette.bg_panel)
+                            .stroke(Stroke::new(1.0_f32, self.palette.border))
+                            .corner_radius(8)
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_min_width(196.0);
+                                let g = &mut self.groups[ed.group_idx];
+                                ui.label(
+                                    RichText::new("Segment Name")
+                                        .font(semibold_font(11.5))
+                                        .color(self.palette.ink_secondary),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut g.title).desired_width(184.0),
+                                );
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    for cname in GROUP_COLOR_NAMES {
+                                        let col = group_accent_color(cname);
+                                        let selected = g.color.eq_ignore_ascii_case(cname)
+                                            || (g.color.is_empty() && cname == "emerald");
+                                        let (sw_rect, sw_resp) = ui.allocate_exact_size(
+                                            vec2(16.0, 16.0),
+                                            egui::Sense::click(),
+                                        );
+                                        ui.painter().circle_filled(sw_rect.center(), 7.0, col);
+                                        if selected {
+                                            ui.painter().circle_stroke(
+                                                sw_rect.center(),
+                                                8.0,
+                                                Stroke::new(1.6_f32, Color32::WHITE),
+                                            );
+                                        }
+                                        if sw_resp.on_hover_text(cname).clicked() {
+                                            g.color = cname.to_string();
+                                        }
+                                    }
+                                });
+                                ui.add_space(6.0);
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .button(
+                                            RichText::new("Delete segment")
+                                                .color(self.palette.error),
+                                        )
+                                        .clicked()
+                                    {
+                                        grp_to_delete = Some(ed.group_idx);
+                                        close_ed = true;
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            if ui.button("Done").clicked() {
+                                                close_ed = true;
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                    });
+                let clicked_outside = !ed.just_opened
+                    && ctx.input(|i| i.pointer.any_pressed())
+                    && pointer_screen
+                        .map_or(true, |p| !area_resp.response.rect.expand(4.0).contains(p));
+                ed.just_opened = false;
+                if close_ed || clicked_outside {
+                    grp_editor = None;
+                } else {
+                    next_grp_rect = Some(area_resp.response.rect);
+                    grp_editor = Some(ed);
+                }
+            }
+        }
+        if let Some(idx) = grp_to_delete {
+            if idx < self.groups.len() {
+                self.groups.remove(idx);
+            }
+        }
+
         ctx.data_mut(|d| {
             d.insert_temp(self.snarl_id.with("wire_side_hints"), updated_hints);
             d.insert_temp(
@@ -1701,10 +2746,35 @@ impl<'a> BioViewer<'a> {
                 active_drag.map(|(orig, _, _)| orig),
             );
             d.insert_temp(self.snarl_id.with("magnetic_snap"), next_snap);
+            d.insert_temp(
+                self.snarl_id.with("wp_active"),
+                wp_hovered_or_dragged || grp_ui_active,
+            );
+            if let Some(d_state) = next_wp_drag {
+                d.insert_temp(drag_key, d_state);
+            } else {
+                d.remove::<ActiveWireBendDrag>(drag_key);
+            }
+            if let Some(m) = wire_menu {
+                d.insert_temp(menu_key, m);
+            } else {
+                d.remove::<WireContextMenuState>(menu_key);
+            }
+            if let Some(e) = grp_editor {
+                d.insert_temp(grp_menu_key, e);
+            } else {
+                d.remove::<GroupEditorState>(grp_menu_key);
+            }
+            if let Some(gr_rect) = next_grp_rect {
+                d.insert_temp(grp_rect_key, gr_rect);
+            } else {
+                d.remove::<Rect>(grp_rect_key);
+            }
         });
 
         if let Some((out_pin, in_pin)) = disconnect_target {
             snarl.disconnect(out_pin, in_pin);
+            self.wire_waypoints.remove(&(out_pin, in_pin));
         }
 
         to_global
@@ -1715,6 +2785,7 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
     fn current_transform(&mut self, to_global: &mut TSTransform, _snarl: &mut Snarl<BioNode>) {
         let mut cap = self.capture.borrow_mut();
         cap.to_global = *to_global;
+        cap.canvas_clip = None;
         cap.painter = None;
         cap.wire_slot = None;
         cap.node_rects.clear();
@@ -1735,6 +2806,35 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         if let Some(bg) = background {
             bg.draw(viewport, snarl_style, style, painter);
         }
+        for g in self.groups.iter() {
+            let gr = Rect::from_min_size(
+                pos2(g.x * CRISP_SCALE, g.y * CRISP_SCALE),
+                vec2(g.width * CRISP_SCALE, g.height * CRISP_SCALE),
+            );
+            let col = group_accent_color(&g.color);
+            let fill = with_alpha(col, if self.palette.is_dark { 18 } else { 24 });
+            let stroke = Stroke::new(1.4 * CRISP_SCALE, with_alpha(col, 150));
+            painter.rect(
+                gr,
+                12.0 * CRISP_SCALE,
+                fill,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            let hdr_h = (28.0 * CRISP_SCALE).min(gr.height());
+            let hdr_rect = Rect::from_min_max(gr.min, pos2(gr.max.x, gr.min.y + hdr_h));
+            let r_nw_ne = (12.0 * CRISP_SCALE) as u8;
+            painter.rect_filled(
+                hdr_rect,
+                CornerRadius {
+                    nw: r_nw_ne,
+                    ne: r_nw_ne,
+                    sw: 0,
+                    se: 0,
+                },
+                with_alpha(col, if self.palette.is_dark { 34 } else { 42 }),
+            );
+        }
         let slot = painter.add(Shape::Noop);
         let (side_hints, prev_drag, prev_snap) = painter.ctx().data(|d| {
             (
@@ -1751,6 +2851,7 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
             )
         });
         let mut cap = self.capture.borrow_mut();
+        cap.canvas_clip = Some(*viewport);
         cap.painter = Some(painter.clone());
         cap.wire_slot = Some(slot);
         cap.side_hints = side_hints;
@@ -2141,9 +3242,28 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         node: NodeId,
         rect: Rect,
         ui: &mut Ui,
-        _snarl: &mut Snarl<BioNode>,
+        snarl: &mut Snarl<BioNode>,
     ) {
         self.capture.borrow_mut().node_rects.insert(node, rect);
+        let s = ui_scale(ui);
+        let license = &snarl[node].tool.manifest.license;
+        if !is_commercial_license(license) {
+            let corner_size = 15.0 * s;
+            draw_license_corner_triangle(ui.painter(), rect, 10.0 * s, corner_size, false);
+            let badge_rect = Rect::from_min_size(rect.min, vec2(corner_size, corner_size));
+            if ui.rect_contains_pointer(badge_rect) {
+                let msg = format!("Academic / Non-commercial only ({license})");
+                egui::Tooltip::always_open(
+                    ui.ctx().clone(),
+                    ui.layer_id(),
+                    self.snarl_id.with(("license_tip", node)),
+                    badge_rect,
+                )
+                .show(|ui| {
+                    ui.label(msg);
+                });
+            }
+        }
         let frame_id = self.snarl_id.with(("snarl-node", node)).with("frame");
         if let Some(resp) = ui.ctx().read_response(frame_id) {
             if resp.clicked_by(PointerButton::Primary) {
@@ -2196,6 +3316,26 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
             }
             ui.close();
         }
+        if ui.button("Wrap in node segment").clicked() {
+            let nrect = self.capture.borrow().node_rects.get(&node).copied();
+            let (gx, gy, gw, gh) = if let Some(r) = nrect {
+                (
+                    r.min.x / CRISP_SCALE - 24.0,
+                    r.min.y / CRISP_SCALE - 42.0,
+                    r.width() / CRISP_SCALE + 48.0,
+                    r.height() / CRISP_SCALE + 66.0,
+                )
+            } else {
+                let pos = snarl
+                    .get_node_info(node)
+                    .map(|info| info.pos)
+                    .unwrap_or(Pos2::ZERO);
+                (pos.x / CRISP_SCALE - 24.0, pos.y / CRISP_SCALE - 42.0, 280.0, 210.0)
+            };
+            let title = format!("{} Stage", snarl[node].tool.manifest.name);
+            add_canvas_group(self.groups, gx, gy, gw, gh, &title);
+            ui.close();
+        }
         let pause_lbl = if snarl[node].pause_after {
             "Remove pause point"
         } else {
@@ -2243,20 +3383,46 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
         if self.catalog.is_empty() {
             return false;
         }
+        let wp_or_menu_active = self.capture.borrow().painter.as_ref().map_or(false, |p| {
+            p.ctx().data(|d| {
+                d.get_temp::<bool>(self.snarl_id.with("wp_active"))
+                    .unwrap_or(false)
+                    || d.get_temp::<WireContextMenuState>(self.snarl_id.with("wire_ctx_menu"))
+                        .is_some()
+                    || d.get_temp::<GroupEditorState>(self.snarl_id.with("grp_editor"))
+                        .is_some()
+            })
+        });
+        if wp_or_menu_active {
+            return false;
+        }
         let mut cap = self.capture.borrow_mut();
-        Self::ensure_routed_wires(snarl, &mut cap);
+        Self::ensure_routed_wires(snarl, &mut cap, self.wire_waypoints);
         Self::hovered_wire_at(pos, &cap).is_none()
     }
 
     fn show_graph_menu(&mut self, pos: Pos2, ui: &mut Ui, snarl: &mut Snarl<BioNode>) {
+        if ui.button("Add node segment").clicked() {
+            add_canvas_group(
+                self.groups,
+                pos.x / CRISP_SCALE,
+                pos.y / CRISP_SCALE,
+                280.0,
+                200.0,
+                "",
+            );
+            ui.close();
+            return;
+        }
         if snarl.node_ids().next().is_some() {
             if ui.button("Auto-layout pipeline").clicked() {
                 auto_layout_snarl(snarl);
+                self.wire_waypoints.clear();
                 ui.close();
                 return;
             }
-            ui.separator();
         }
+        ui.separator();
         ui.label(
             RichText::new("Add tool")
                 .font(semibold_font(13.0))
@@ -2951,6 +4117,8 @@ mod tests {
         let mut selected = Some(n1);
         let mut banner = None;
         let mut counter = 3_usize;
+        let mut wire_waypoints: HashMap<(OutPinId, InPinId), Vec<Pos2>> = HashMap::new();
+        let mut groups: Vec<PresetGroup> = Vec::new();
         let style = SnarlStyle {
             pin_size: Some(10.0),
             wire_width: Some(0.0),
@@ -2972,6 +4140,8 @@ mod tests {
                     &mut selected,
                     &mut banner,
                     &mut counter,
+                    &mut wire_waypoints,
+                    &mut groups,
                 );
                 snarl.show(&mut viewer, &style, Id::new("test_snarl"), ui);
                 let _ = viewer.finish_routed_wires(ctx, &mut snarl);
@@ -2986,5 +4156,270 @@ mod tests {
         for c in clipped {
             assert!(c.clip_rect.max.x.is_finite() && c.clip_rect.max.y.is_finite());
         }
+    }
+
+    #[test]
+    fn custom_wire_waypoints_route_segment_and_roundtrip_preset() {
+        let from = pos2(100.0, 200.0);
+        let to = pos2(500.0, 200.0);
+        let mut wps = Vec::new();
+        let idx0 = insert_waypoint_at_nearest_segment(from, to, &mut wps, pos2(300.0, 120.0));
+        assert_eq!(idx0, 0);
+        assert_eq!(wps.len(), 1);
+
+        let idx1 = insert_waypoint_at_nearest_segment(from, to, &mut wps, pos2(200.0, 160.0));
+        assert_eq!(idx1, 0);
+        let idx2 = insert_waypoint_at_nearest_segment(from, to, &mut wps, pos2(420.0, 165.0));
+        assert_eq!(idx2, 2);
+        assert_eq!(wps.len(), 3);
+
+        let pts = route_custom_wire_points(from, to, &wps);
+        assert!(pts.len() >= 10);
+        assert_eq!(pts.first().copied(), Some(from));
+        assert_eq!(pts.last().copied(), Some(to));
+        assert!(pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        let min_y = pts.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        assert!(min_y < 140.0, "custom wire did not pass through upper bend: min_y={min_y}");
+
+        let tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "io",
+                "name": "Socket IO",
+                "version": "1.0",
+                "category": "sequence-qc",
+                "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": {
+                    "inputs": [{ "name": "in", "label": "Input", "type": "sequence.protein.fasta", "cardinality": "single", "required": false }],
+                    "outputs": [{ "name": "out", "label": "Output", "type": "sequence.protein.fasta", "cardinality": "single", "required": true }]
+                },
+                "parameters": [],
+                "backends": {},
+                "license": "Non-Commercial Academic (Test)"
+            },
+            "installed": true,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+
+        let mk = |id: &str| BioNode {
+            id: id.to_string(),
+            tool: tool.clone(),
+            mode: "local".to_string(),
+            cpu_cores: 1,
+            pause_after: false,
+            parameters: Map::new(),
+            static_inputs: BTreeMap::new(),
+            run_status: None,
+        };
+        let mut snarl = Snarl::new();
+        let n1 = snarl.insert_node(pos2(80.0, 120.0), mk("n1"));
+        let n2 = snarl.insert_node(pos2(500.0, 120.0), mk("n2"));
+        let out_pin = OutPinId { node: n1, output: 0 };
+        let in_pin = InPinId { node: n2, input: 0 };
+        snarl.connect(out_pin, in_pin);
+        let mut map = HashMap::new();
+        map.insert((out_pin, in_pin), vec![pos2(240.0, 60.0), pos2(380.0, 60.0)]);
+        let mut groups = Vec::new();
+        add_canvas_group(&mut groups, 40.0, 20.0, 300.0, 180.0, "Design Stage");
+
+        let preset = snarl_to_preset(
+            &snarl,
+            PresetMetadata {
+                name: "Waypoints".into(),
+                description: "d".into(),
+                author: None,
+            },
+            &map,
+            &groups,
+        );
+        assert_eq!(preset.edges.len(), 1);
+        assert_eq!(preset.edges[0].waypoints.len(), 2);
+        assert_eq!(preset.groups.len(), 1);
+        assert_eq!(preset.groups[0].title, "Design Stage");
+
+        let (loaded_snarl, loaded_wps) = load_preset_into_snarl_with_waypoints(&preset, &[tool], None, None);
+        assert_eq!(loaded_snarl.wires().count(), 1);
+        assert_eq!(loaded_wps.values().map(|v| v.len()).sum::<usize>(), 2);
+    }
+
+    #[test]
+    fn smooth_wire_curves_have_no_sharp_corners_and_groups_tessellate_finitely() {
+        let max_turn_cos = |pts: &[Pos2]| -> f32 {
+            let mut min_cos = 1.0_f32;
+            for w in pts.windows(3) {
+                let d1 = w[1] - w[0];
+                let d2 = w[2] - w[1];
+                let l1 = d1.length();
+                let l2 = d2.length();
+                if l1 > 1e-3 && l2 > 1e-3 {
+                    min_cos = min_cos.min((d1 / l1).dot(d2 / l2));
+                }
+            }
+            min_cos
+        };
+
+        // 1. Steep diagonal forward wire + custom waypoint S-curve + backward loop should all be smooth (turn < ~40 deg)
+        let steep = direct_wire_points(pos2(200.0, 100.0), pos2(220.0, 420.0));
+        assert!(max_turn_cos(&steep) > 0.75, "steep curve had sharp bend: {}", max_turn_cos(&steep));
+
+        let custom = route_custom_wire_points(
+            pos2(100.0, 200.0),
+            pos2(500.0, 320.0),
+            &[pos2(240.0, 380.0), pos2(380.0, 140.0)],
+        );
+        assert!(max_turn_cos(&custom) > 0.75, "custom spline had sharp bend: {}", max_turn_cos(&custom));
+
+        let mut snarl_obs = Snarl::new();
+        let mut rects = HashMap::new();
+        let n_src = snarl_obs.insert_node(Pos2::ZERO, dummy_bio_node("src"));
+        let n_mid = snarl_obs.insert_node(Pos2::ZERO, dummy_bio_node("mid"));
+        let n_dst = snarl_obs.insert_node(Pos2::ZERO, dummy_bio_node("dst"));
+        rects.insert(n_src, Rect::from_min_max(pos2(0.0, 60.0), pos2(200.0, 200.0)));
+        rects.insert(n_mid, Rect::from_min_max(pos2(280.0, 40.0), pos2(520.0, 220.0)));
+        rects.insert(n_dst, Rect::from_min_max(pos2(600.0, 60.0), pos2(800.0, 200.0)));
+        let obs_pts = route_wire_points(pos2(200.0, 130.0), pos2(600.0, 130.0), n_src, n_dst, 0, &rects);
+        assert!(max_turn_cos(&obs_pts) > 0.75, "obstacle arch had sharp corner: {}", max_turn_cos(&obs_pts));
+
+        let bwd_pts = route_wire_points(pos2(800.0, 130.0), pos2(0.0, 130.0), n_dst, n_src, 0, &rects);
+        assert!(max_turn_cos(&bwd_pts) > 0.75, "backward loop had sharp corner: {}", max_turn_cos(&bwd_pts));
+
+        // 2. Canvas groups + custom wires + license corner triangles tessellate cleanly
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        if let Some(prop) = fonts.families.get(&FontFamily::Proportional).cloned() {
+            fonts
+                .families
+                .insert(FontFamily::Name("semibold".into()), prop);
+        }
+        ctx.set_fonts(fonts);
+        let pal = Palette::for_mode(crate::theme::ThemeMode::Dark);
+        let mk_tool = |id: &str, lic: &str| -> ToolSummary {
+            serde_json::from_value(serde_json::json!({
+                "manifest": {
+                    "schema_version": "1.0",
+                    "id": id,
+                    "name": id,
+                    "version": "1.0",
+                    "category": "docking",
+                    "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                    "ports": {
+                        "inputs": [{ "name": "in", "label": "In", "type": "structure.pdb", "cardinality": "single", "required": false }],
+                        "outputs": [{ "name": "out", "label": "Out", "type": "structure.pdb", "cardinality": "single", "required": true }]
+                    },
+                    "parameters": [],
+                    "backends": {},
+                    "license": lic
+                },
+                "installed": true,
+                "active_mode": "local",
+                "warnings": {}
+            }))
+            .unwrap()
+        };
+        let t_comm = mk_tool("comm", "MIT");
+        let t_acad = mk_tool("acad", "Non-Commercial Academic (Cao Lab)");
+        let mk = |id: &str, t: &ToolSummary| BioNode {
+            id: id.to_string(),
+            tool: t.clone(),
+            mode: "local".to_string(),
+            cpu_cores: 1,
+            pause_after: false,
+            parameters: Map::new(),
+            static_inputs: BTreeMap::new(),
+            run_status: None,
+        };
+        let mut snarl = Snarl::new();
+        let n1 = snarl.insert_node(pos2(60.0, 120.0), mk("n1", &t_comm));
+        let _n_mid = snarl.insert_node(pos2(300.0, 120.0), mk("n_mid", &t_acad));
+        let n2 = snarl.insert_node(pos2(560.0, 120.0), mk("n2", &t_comm));
+        let out_pin = OutPinId { node: n1, output: 0 };
+        let in_pin = InPinId { node: n2, input: 0 };
+        snarl.connect(out_pin, in_pin);
+
+        let catalog = vec![t_comm, t_acad];
+        let mut selected = None;
+        let mut banner = None;
+        let mut counter = 4_usize;
+        let mut wire_waypoints = HashMap::new();
+        wire_waypoints.insert((out_pin, in_pin), vec![pos2(360.0, 40.0)]);
+        let mut groups = Vec::new();
+        add_canvas_group(&mut groups, 20.0, 30.0, 320.0, 220.0, "Screening Segment");
+        let style = SnarlStyle {
+            pin_size: Some(10.0),
+            wire_width: Some(0.0),
+            ..SnarlStyle::new()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 640.0))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut viewer = BioViewer::new(
+                    Id::new("test_corner_wp"),
+                    pal,
+                    &catalog,
+                    None,
+                    None,
+                    &mut selected,
+                    &mut banner,
+                    &mut counter,
+                    &mut wire_waypoints,
+                    &mut groups,
+                );
+                snarl.show(&mut viewer, &style, Id::new("test_corner_wp"), ui);
+                let _ = viewer.finish_routed_wires(ctx, &mut snarl);
+            });
+        });
+        let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
+        assert!(!clipped.is_empty());
+        for c in clipped {
+            assert!(c.clip_rect.max.x.is_finite() && c.clip_rect.max.y.is_finite());
+        }
+    }
+
+    #[test]
+    fn wire_padding_does_not_snap_early_avoids_close_third_node_and_projects_polyline() {
+        let mut snarl = Snarl::new();
+        let n_src = snarl.insert_node(Pos2::ZERO, dummy_bio_node("src"));
+        let n_mid = snarl.insert_node(Pos2::ZERO, dummy_bio_node("mid"));
+        let n_dst = snarl.insert_node(Pos2::ZERO, dummy_bio_node("dst"));
+
+        // Wire at y=130 passing 12 logical px (24 graph units) above n_mid (y=154..300) must stay direct
+        let mut rects = HashMap::new();
+        rects.insert(n_src, Rect::from_min_max(pos2(0.0, 60.0), pos2(200.0, 200.0)));
+        rects.insert(n_mid, Rect::from_min_max(pos2(280.0, 154.0), pos2(520.0, 300.0)));
+        rects.insert(n_dst, Rect::from_min_max(pos2(600.0, 60.0), pos2(800.0, 200.0)));
+
+        let pts_near = route_wire_points(pos2(200.0, 130.0), pos2(600.0, 130.0), n_src, n_dst, 0, &rects);
+        assert!(
+            pts_near.iter().all(|p| (p.y - 130.0).abs() < 1.0),
+            "wire at 12px clearance snapped early instead of staying smooth & direct"
+        );
+
+        // A third node sitting close (20 graph units) to the output port must NOT be dropped as an obstacle
+        let mut close_rects = HashMap::new();
+        let close_mid = Rect::from_min_max(pos2(220.0, 60.0), pos2(460.0, 220.0));
+        close_rects.insert(n_src, Rect::from_min_max(pos2(0.0, 60.0), pos2(200.0, 200.0)));
+        close_rects.insert(n_mid, close_mid);
+        close_rects.insert(n_dst, Rect::from_min_max(pos2(540.0, 60.0), pos2(740.0, 200.0)));
+
+        let pts_close = route_wire_points(pos2(200.0, 130.0), pos2(540.0, 130.0), n_src, n_dst, 0, &close_rects);
+        for win in pts_close.windows(2) {
+            assert!(
+                !segment_intersects_rect(win[0], win[1], close_mid),
+                "segment {:?}->{:?} sliced through close middle node {close_mid:?}",
+                win[0],
+                win[1]
+            );
+        }
+
+        // Polyline projection snaps cleanly onto curved wires
+        let curve = direct_wire_points(pos2(100.0, 200.0), pos2(500.0, 320.0));
+        let proj = closest_point_on_polyline(pos2(300.0, 270.0), &curve).unwrap();
+        assert!(proj.is_finite());
+        assert!(polyline_distance(proj, &curve) < 1e-2);
     }
 }

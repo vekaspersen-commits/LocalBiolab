@@ -92,6 +92,7 @@ class RegistryAndTypesTests(unittest.TestCase):
                 "rfantibody",
                 "rfdiffusion-aa",
                 "rfdiffusion3",
+                "rfdiffusion4",
                 "rna-alifold",
                 "rna-duplex-hybrid",
                 "rnaseq-quant",

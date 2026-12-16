@@ -143,6 +143,94 @@ class PocketDesignToolsTests(unittest.TestCase):
             self.assertIn('name = "cuda-linux-64"', toml_nv)
             self.assertIn('"cuda-version" = ">=12.0,<13"', toml_nv)
 
+            # Standalone ligand_file (ligand.sdf -> ligand.any) wiring & PDB conversion without input_structure
+            from localbiolab.types import is_compatible
+
+            smiles = self.registry.get("smiles-ligand")
+            rfdaa = self.registry.get("rfdiffusion-aa")
+            lig_out_type = next(p["type"] for p in smiles.ports["outputs"] if p["name"] == "ligand_sdf")
+            rfd3_lig_in = next(p for p in rfd3.ports["inputs"] if p["name"] == "ligand_file")
+            rfdaa_lig_in = next(p for p in rfdaa.ports["inputs"] if p["name"] == "ligand_file")
+            self.assertTrue(is_compatible(lig_out_type, rfd3_lig_in["type"], "single", "single")[0])
+            self.assertTrue(is_compatible(lig_out_type, rfdaa_lig_in["type"], "single", "single")[0])
+            self.assertFalse(rfd3_lig_in["required"])
+            self.assertFalse(rfdaa_lig_in["required"])
+
+            lig_only_preset = {
+                "schema_version": "1.0",
+                "metadata": {"name": "Ligand-Only Pocket", "description": "No protein structure"},
+                "nodes": [
+                    {"id": "lig", "tool_id": "smiles-ligand", "mode": "local"},
+                    {"id": "rfd3", "tool_id": "rfdiffusion3", "mode": "local"},
+                ],
+                "edges": [
+                    {"from_node": "lig", "from_port": "ligand_sdf", "to_node": "rfd3", "to_port": "ligand_file"},
+                ],
+            }
+            order = validate_graph(lig_only_preset, self.registry)
+            self.assertEqual(order, ["lig", "rfd3"])
+
+            lig_pdb_in = tpath / "raw_lig.pdb"
+            lig_pdb_in.write_text(
+                "ATOM      1  C1  UNL     1       1.000   2.000   3.000  1.00  0.00           C\n"
+                "ATOM      2  O1  UNL     1       2.200   2.000   3.000  1.00  0.00           O\n"
+                "HETATM    3  H1  UNL     1       0.500   2.000   3.000  1.00  0.00           H\n",
+                encoding="utf-8",
+            )
+            conv_pdb, conv_resn = rfd3_mod._ligand_file_to_pdb(lig_pdb_in, tpath / "conv.pdb", resname="auto")
+            conv_txt = conv_pdb.read_text(encoding="utf-8")
+            self.assertEqual(conv_resn, "UNL")
+            self.assertEqual(conv_txt.count("HETATM"), 2)
+            self.assertIn(" UNL L   1", conv_txt)
+
+    def test_rfdiffusion4_discovery_helpers_and_ligand_wiring(self) -> None:
+        rfd4 = self.registry.get("rfdiffusion4")
+        self.assertEqual(rfd4.category, "protein-design")
+
+        rfd4_mod = _load_mod("rfd4_mod", rfd4.directory / "run_rfdiffusion4.py")
+        from localbiolab.types import is_compatible
+
+        smiles = self.registry.get("smiles-ligand")
+        lig_out_type = next(p["type"] for p in smiles.ports["outputs"] if p["name"] == "ligand_sdf")
+        rfd4_lig_in = next(p for p in rfd4.ports["inputs"] if p["name"] == "ligand_file")
+        self.assertTrue(is_compatible(lig_out_type, rfd4_lig_in["type"], "single", "single")[0])
+        self.assertFalse(rfd4_lig_in["required"])
+
+        lig_only_preset = {
+            "schema_version": "1.0",
+            "metadata": {"name": "RFD4 Ligand Co-Design", "description": "No protein input"},
+            "nodes": [
+                {"id": "lig", "tool_id": "smiles-ligand", "mode": "local"},
+                {"id": "rfd4", "tool_id": "rfdiffusion4", "mode": "local"},
+            ],
+            "edges": [
+                {"from_node": "lig", "from_port": "ligand_sdf", "to_node": "rfd4", "to_port": "ligand_file"},
+            ],
+        }
+        self.assertEqual(validate_graph(lig_only_preset, self.registry), ["lig", "rfd4"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp)
+            lig_pdb_in = tpath / "raw_lig.pdb"
+            lig_pdb_in.write_text(
+                "ATOM      1  C1  UNL     1       1.000   2.000   3.000  1.00  0.00           C\n"
+                "HETATM    2  O1  UNL     1       2.200   2.000   3.000  1.00  0.00           O\n",
+                encoding="utf-8",
+            )
+            conv_pdb, conv_resn = rfd4_mod._ligand_file_to_pdb(lig_pdb_in, tpath / "conv.pdb", resname="auto")
+            self.assertEqual(conv_resn, "UNL")
+            lig_info = rfd4_mod._detect_ligand_info(conv_pdb, "auto")
+            self.assertEqual(lig_info, ("L", 1, "UNL"))
+            yaml_spec = rfd4_mod._build_rfd4_yaml("120-120", conv_pdb, lig_info, "auto")["design_spec"]
+            self.assertEqual(yaml_spec["contig"], "120-120, /0, L1")
+            self.assertIn("C_HOT", yaml_spec["conditions"])
+
+            nv_hw = HostHardware("Linux", True, 16, 32.0, 100.0, "NVIDIA RTX PRO 2000 Blackwell", 8.0, "pixi", "/bin/pixi")
+            em_nv = EnvManager(env_root=tpath / "nv", state_path=tpath / "s.json", hw=nv_hw)
+            toml_nv = em_nv.render_pixi_toml(rfd4)
+            self.assertIn('name = "cuda-linux-64"', toml_nv)
+            self.assertIn('"cuda-version" = ">=12.0,<13"', toml_nv)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -122,7 +122,7 @@ class Consolidated85ToolsTests(unittest.TestCase):
 
     def test_consolidated_catalog_and_all_new_tools_discover_cleanly(self) -> None:
         all_tools = self.registry.list_tools()
-        self.assertEqual(len(all_tools), 88)
+        self.assertEqual(len(all_tools), 89)
         for tid, expected_cat in NEW_TOOLS.items():
             plugin = self.registry.get(tid)
             self.assertEqual(plugin.category, expected_cat)

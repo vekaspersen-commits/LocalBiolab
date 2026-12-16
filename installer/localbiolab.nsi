@@ -4,7 +4,7 @@
 Unicode true
 
 !define APP_NAME "LocalBiolab"
-!define APP_VERSION "1.0.1"
+!define APP_VERSION "1.0.2"
 !define APP_PUBLISHER "LocalBiolab Contributors"
 !define OUT_FILE "dist\LocalBiolab-Setup-${APP_VERSION}.exe"
 !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -53,7 +53,7 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "English"
 
 ; --- Version Metadata ---
-VIProductVersion "1.0.1.0"
+VIProductVersion "1.0.2.0"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "CompanyName" "${APP_PUBLISHER}"

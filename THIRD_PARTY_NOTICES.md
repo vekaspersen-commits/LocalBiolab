@@ -32,11 +32,11 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 ### Important Academic & Copyleft Tool Notices
 - **Non-Commercial / Academic-Only Tool:** `cyscore` (`Non-Commercial Academic (Cao Lab)`) is restricted to non-commercial academic use under upstream terms. Commercial users should omit `cyscore` or obtain an upstream commercial license.
 - **Copyleft Tools (`GPL-2.0` / `GPL-3.0` / `LGPL-2.1`):** 17 wrapped tools (`autodock-gpu`, `autodock-prep`, `cd-hit`, `foldseek-search`, `gromacs-ligand-prep`, `gromacs-md`, `gromacs-stability`, `gromacs-system-prep`, `iqtree-phylo`, `mmseqs2-search`, `muscle-align`, `plip-interactions`, `prodigal-orf-predict`, `propka-pka`, `rnaseq-quant`, `smiles-ligand`, `trimal-trim`) carry GPL or LGPL upstream licenses when installed into their isolated Pixi environments. Because LocalBiolab invokes them purely as standalone subprocesses over files and CLI flags, LocalBiolab's own launcher/GUI remains licensed under GNU GPL-3.0 (separate process aggregation) while each installed tool remains governed strictly by its own upstream GPL/LGPL license.
-- **Model Weights & Public APIs:** Generative/structure/kinetics tools (`rfdiffusion3`, `rfdiffusion-aa`, `rfantibody`, `ligandmpnn`, `proteinmpnn`, `thermompnn`, `antifold`, `boltz-cofold`, `openfold3`, `catapro-kinetics`) download their own model weights at setup/run time subject to upstream weight terms (e.g., Rosetta/Baker Lab/Foundry/Boltz/OpenFold/CataPro terms), and online adapters respect EBI/NCBI/RCSB/AlphaFold DB rate limits and terms.
+- **Model Weights & Public APIs:** Generative/structure/kinetics tools (`rfdiffusion4`, `rfdiffusion3`, `rfdiffusion-aa`, `rfantibody`, `ligandmpnn`, `proteinmpnn`, `thermompnn`, `antifold`, `boltz-cofold`, `openfold3`, `catapro-kinetics`) download their own model weights at setup/run time subject to upstream weight terms (e.g., Rosetta/Baker Lab/NVIDIA/Foundry/Boltz/OpenFold/CataPro terms), and online adapters respect EBI/NCBI/RCSB/AlphaFold DB rate limits and terms.
 
 ---
 
-## 3. Complete Catalog of All 88 Modular Tool Plugins
+## 3. Complete Catalog of All 89 Modular Tool Plugins
 
 | Category | Tool ID | Name | Upstream License | Upstream Reference / Citation | Docs / Source |
 |---|---|---|---|---|---|
@@ -107,6 +107,7 @@ LocalBiolab **does not** bundle, statically link, or relicense external bioinfor
 | `protein-design` | `rfantibody` | RFantibody De Novo Antibody Designer | `MIT` | Bennett et al., Nature 2025 / RosettaCommons (RFantibody) | [link](https://github.com/RosettaCommons/RFantibody) |
 | `protein-design` | `rfdiffusion-aa` | RFdiffusion All-Atom Pocket Generator | `BSD-3-Clause` | Krishna et al., Science 2024 (RFdiffusionAA) | [link](https://github.com/baker-laboratory/rf_diffusion_all_atom) |
 | `protein-design` | `rfdiffusion3` | RFdiffusion3 All-Atom Designer (RFD3) | `BSD-3-Clause` | Butcher et al., Baker Lab / RosettaCommons 2025 (RFdiffusion3 / Foundry) | [link](https://github.com/RosettaCommons/foundry) |
+| `protein-design` | `rfdiffusion4` | RFdiffusion4 All-Atom Co-Designer (RFD4-Proteina) | `BSD-3-Clause` | Institute for Protein Design & NVIDIA, 2026 (RFD4-Proteina / RFdiffusion4) | [link](https://github.com/RosettaCommons/RFD4-Proteina) |
 | `protein-design` | `thermompnn` | ThermoMPNN Stability (ddG) | `MIT` | Dieckhaus et al., PNAS 2024 (ThermoMPNN) | [link](https://github.com/Kuhlman-Lab/ThermoMPNN) |
 | `sequence-qc` | `cd-hit` | CD-HIT Redundancy Clustering | `GPL-2.0-only` | Fu et al., Bioinformatics 2012 (CD-HIT) | [link](https://github.com/weizhongli/cdhit/wiki) |
 | `sequence-qc` | `seq-length-filter` | Sequence Length Filter | `MIT` | LocalBiolab Sequence QC Utility (2026) | [link](https://en.wikipedia.org/wiki/FASTA_format) |
