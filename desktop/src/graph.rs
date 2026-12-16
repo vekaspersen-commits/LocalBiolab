@@ -55,6 +55,7 @@ pub struct BioNode {
     pub cpu_cores: u32,
     pub pause_after: bool,
     pub parameters: Map<String, Value>,
+    pub extra_args: String,
     pub static_inputs: BTreeMap<String, String>,
     pub run_status: Option<String>,
 }
@@ -201,6 +202,7 @@ pub fn load_preset_into_snarl_with_waypoints(
                 cpu_cores,
                 pause_after: pnode.pause_after,
                 parameters: params,
+                extra_args: pnode.extra_args.clone(),
                 static_inputs: pnode.inputs.clone(),
                 run_status: None,
             },
@@ -281,6 +283,7 @@ pub fn snarl_to_preset(
             cpu_cores: Some(data.cpu_cores),
             pause_after: data.pause_after,
             parameters: data.parameters.clone(),
+            extra_args: data.extra_args.trim().to_string(),
             inputs: data.static_inputs.clone(),
         });
     }
@@ -391,6 +394,7 @@ pub fn duplicate_node(
             cpu_cores: src.cpu_cores,
             pause_after: src.pause_after,
             parameters: src.parameters,
+            extra_args: src.extra_args,
             static_inputs: src.static_inputs,
             run_status: None,
         },
@@ -555,6 +559,7 @@ pub fn graph_signature(snarl: &Snarl<BioNode>) -> String {
                 "mode": data.mode,
                 "cpu_cores": data.cpu_cores,
                 "parameters": data.parameters,
+                "extra_args": data.extra_args,
                 "inputs": data.static_inputs,
             })
         })
@@ -1880,8 +1885,12 @@ impl<'a> BioViewer<'a> {
             ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("localbiolab_canvas_toolbar_rect")));
         let hud_rects: [Option<Rect>; 2] = [port_legend_rect, canvas_toolbar_rect];
         let in_hud = |pt: Pos2| hud_rects.iter().flatten().any(|r| r.expand(2.0).contains(pt));
-        let pointer_in_hud =
-            pointer_screen.map_or(false, |p| !canvas_screen.contains(p) || in_hud(p));
+        let canvas_modal_open = ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("localbiolab_canvas_modal_open"))
+                .unwrap_or(false)
+        });
+        let pointer_in_hud = canvas_modal_open
+            || pointer_screen.map_or(false, |p| !canvas_screen.contains(p) || in_hud(p));
 
         // Interactive draggable waypoint handles for user-segmented wires.
         let drag_key = self.snarl_id.with("active_wp_drag");
@@ -1912,7 +1921,7 @@ impl<'a> BioViewer<'a> {
             }
         }
         let mut wp_to_remove: Option<((OutPinId, InPinId), usize)> = None;
-        if !self.wire_waypoints.is_empty() && has_valid_inv {
+        if !self.wire_waypoints.is_empty() && has_valid_inv && !canvas_modal_open {
             let mut keys: Vec<(OutPinId, InPinId)> = self.wire_waypoints.keys().copied().collect();
             keys.sort_by_key(|&(o, i)| (o.node, o.output, i.node, i.input));
             let hit_r = 10.0_f32;
@@ -2471,7 +2480,7 @@ impl<'a> BioViewer<'a> {
         let mut grp_ui_active = grp_editor.is_some();
         let mut grp_to_delete: Option<usize> = None;
 
-        if !self.groups.is_empty() && has_valid_inv {
+        if !self.groups.is_empty() && has_valid_inv && !canvas_modal_open {
             for g_idx in 0..self.groups.len() {
                 let (gid, gtitle, gcol, gr) = {
                     let g = &self.groups[g_idx];
@@ -3461,6 +3470,7 @@ impl SnarlViewer<BioNode> for BioViewer<'_> {
                                 cpu_cores,
                                 pause_after: false,
                                 parameters: blank_new_node_parameters(tool),
+                                extra_args: String::new(),
                                 static_inputs: BTreeMap::new(),
                                 run_status: None,
                             },
@@ -3532,6 +3542,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: None,
         }
@@ -3829,6 +3840,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: None,
         };
@@ -3891,6 +3903,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: Some("Queued".to_string()),
         };
@@ -3940,6 +3953,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: None,
         };
@@ -4107,6 +4121,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: None,
         };
@@ -4210,6 +4225,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: None,
         };
@@ -4327,6 +4343,7 @@ mod tests {
             cpu_cores: 1,
             pause_after: false,
             parameters: Map::new(),
+            extra_args: String::new(),
             static_inputs: BTreeMap::new(),
             run_status: None,
         };

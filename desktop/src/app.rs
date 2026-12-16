@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -278,6 +278,7 @@ pub struct LocalBiolabApp {
     tool_search: String,
     collapsed_categories: HashSet<String>,
     busy_tool_id: Option<String>,
+    install_queue: VecDeque<String>,
     bulk_install_open: bool,
     bulk_install_selected: BTreeSet<String>,
     bulk_install_search: String,
@@ -739,6 +740,7 @@ impl LocalBiolabApp {
             tool_search: String::new(),
             collapsed_categories: HashSet::new(),
             busy_tool_id: None,
+            install_queue: VecDeque::new(),
             bulk_install_open: false,
             bulk_install_selected: BTreeSet::new(),
             bulk_install_search: String::new(),
@@ -1670,6 +1672,7 @@ impl LocalBiolabApp {
                 cpu_cores,
                 pause_after: false,
                 parameters: blank_new_node_parameters(tool),
+                extra_args: String::new(),
                 static_inputs: Default::default(),
                 run_status: None,
             },
@@ -1840,6 +1843,7 @@ impl LocalBiolabApp {
                         format!("Removed isolated environment for {tool_id}.")
                     };
                     self.banner = Some((false, msg));
+                    self.drain_install_queue(ctx);
                 }
                 WorkerEvent::BulkInstallProgress {
                     done,
@@ -1883,6 +1887,7 @@ impl LocalBiolabApp {
                             ),
                         ));
                     }
+                    self.drain_install_queue(ctx);
                 }
                 WorkerEvent::ModeSaved(tools) => self.sync_tools_into_snarl(tools),
                 WorkerEvent::Validated(order) => {
@@ -2102,14 +2107,26 @@ impl LocalBiolabApp {
                     }
                 }
                 WorkerEvent::Error(err) => {
-                    self.busy_tool_id = None;
+                    let was_tool_busy = self.busy_tool_id.take().is_some();
                     if !self.is_paused() {
                         self.is_running = false;
                         self.stop_requested = false;
                         self.stop_sent_job_id = None;
                     }
                     self.loading_preview = false;
-                    self.banner = Some((true, err));
+                    if was_tool_busy && self.bulk_install_progress.is_none() && !self.install_queue.is_empty() {
+                        self.drain_install_queue(ctx);
+                        if let Some(ref next_tid) = self.busy_tool_id {
+                            self.banner = Some((
+                                true,
+                                format!("{err} (continuing with queued {next_tid}...)"),
+                            ));
+                        } else {
+                            self.banner = Some((true, err));
+                        }
+                    } else {
+                        self.banner = Some((true, err));
+                    }
                 }
             }
         }
@@ -3152,20 +3169,30 @@ impl LocalBiolabApp {
                                         if has_local {
                                             ui.add_space(6.0);
                                             let busy = self.busy_tool_id.as_deref() == Some(id);
-                                            ui.add_enabled_ui(!busy, |ui| {
-                                                if !tool.installed {
-                                                    let lbl = if busy {
-                                                        "Installing..."
-                                                    } else {
-                                                        "Install local"
-                                                    };
-                                                    if ui.small_button(lbl).clicked() {
-                                                        install_id = Some(id.clone());
-                                                    }
-                                                } else if ui.small_button("Remove env").clicked() {
+                                            let is_queued = self.install_queue.iter().any(|q| q == id);
+                                            let any_installing = self.busy_tool_id.is_some()
+                                                || self.bulk_install_progress.is_some();
+                                            if !tool.installed {
+                                                let enabled = !busy && !is_queued;
+                                                let lbl = if busy {
+                                                    "Installing..."
+                                                } else if is_queued {
+                                                    "Queued"
+                                                } else if any_installing {
+                                                    "Queue install"
+                                                } else {
+                                                    "Install local"
+                                                };
+                                                if ui.add_enabled(enabled, egui::Button::new(lbl).small()).clicked() {
+                                                    install_id = Some(id.clone());
+                                                }
+                                            } else {
+                                                let can_remove = self.busy_tool_id.is_none()
+                                                    && self.bulk_install_progress.is_none();
+                                                if ui.add_enabled(can_remove, egui::Button::new("Remove env").small()).clicked() {
                                                     uninstall_id = Some(id.clone());
                                                 }
-                                            });
+                                            }
                                         }
                                     });
                             }
@@ -3211,8 +3238,32 @@ impl LocalBiolabApp {
     }
 
     fn spawn_install_tool(&mut self, ctx: &egui::Context, tid: String) {
+        if self.busy_tool_id.as_deref() == Some(tid.as_str())
+            || self.install_queue.iter().any(|q| q == &tid)
+        {
+            return;
+        }
+        if self.busy_tool_id.is_some() || self.bulk_install_progress.is_some() {
+            self.install_queue.push_back(tid.clone());
+            self.banner = Some((
+                false,
+                format!(
+                    "Queued {tid} for installation ({} queued)...",
+                    self.install_queue.len()
+                ),
+            ));
+            return;
+        }
         self.busy_tool_id = Some(tid.clone());
-        self.banner = Some((false, format!("Installing isolated environment for {tid}...")));
+        let suffix = if self.install_queue.is_empty() {
+            String::new()
+        } else {
+            format!(" ({} more queued)", self.install_queue.len())
+        };
+        self.banner = Some((
+            false,
+            format!("Installing isolated environment for {tid}{suffix}..."),
+        ));
         let client = self.client.clone();
         let tx = self.tx.clone();
         let ctx_c = ctx.clone();
@@ -3230,6 +3281,23 @@ impl LocalBiolabApp {
         });
     }
 
+    fn drain_install_queue(&mut self, ctx: &egui::Context) {
+        while self.busy_tool_id.is_none() && self.bulk_install_progress.is_none() {
+            let Some(next_tid) = self.install_queue.pop_front() else {
+                break;
+            };
+            let already_installed = self
+                .tools
+                .iter()
+                .any(|t| t.manifest.id == next_tid && t.installed);
+            if already_installed {
+                continue;
+            }
+            self.spawn_install_tool(ctx, next_tid);
+            break;
+        }
+    }
+
     fn draw_inspector_panel(&mut self, ctx: &egui::Context, pal: Palette) {
         let Some(node_id) = self.selected_node else {
             return;
@@ -3244,8 +3312,11 @@ impl LocalBiolabApp {
         let mut persist_mode: Option<(String, String)> = None;
         let mut pick_file_request: Option<(String, bool, String)> = None;
         let mut install_tool_id: Option<String> = None;
+        let mut unqueue_tool_id: Option<String> = None;
         let busy_tid = self.busy_tool_id.clone();
         let bulk_busy = self.bulk_install_progress.is_some();
+        let selected_tid = self.snarl[node_id].tool.manifest.id.clone();
+        let queue_pos = self.install_queue.iter().position(|q| q == &selected_tid);
         let max_cores = self
             .hardware
             .as_ref()
@@ -3338,6 +3409,33 @@ impl LocalBiolabApp {
                                             .size(12.0)
                                             .color(pal.accent_ink),
                                     );
+                                } else if let Some(pos) = queue_pos {
+                                    let (dot_rect, _) =
+                                        ui.allocate_exact_size(vec2(8.0, 12.0), egui::Sense::hover());
+                                    if ui.is_rect_visible(dot_rect) {
+                                        ui.painter().circle_filled(
+                                            dot_rect.center(),
+                                            3.0,
+                                            pal.accent,
+                                        );
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("Queued for install (#{})", pos + 1))
+                                            .size(11.5)
+                                            .color(pal.ink_secondary),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .small_button("Remove")
+                                                .on_hover_text("Remove this tool from the install queue")
+                                                .clicked()
+                                            {
+                                                unqueue_tool_id = Some(manifest.id.clone());
+                                            }
+                                        },
+                                    );
                                 } else {
                                     let (dot_rect, _) =
                                         ui.allocate_exact_size(vec2(8.0, 12.0), egui::Sense::hover());
@@ -3356,21 +3454,23 @@ impl LocalBiolabApp {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
+                                            let will_queue = busy_tid.is_some() || bulk_busy;
+                                            let btn_lbl = if will_queue { "Queue" } else { "Install" };
                                             let btn = egui::Button::new(
-                                                RichText::new("Install")
+                                                RichText::new(btn_lbl)
                                                     .font(semibold_font(12.0))
                                                     .color(pal.bg_shell),
                                             )
                                             .fill(pal.accent)
                                             .corner_radius(4)
                                             .min_size(vec2(62.0, 22.0));
-                                            let hover = if busy_tid.is_some() || bulk_busy {
-                                                "Another tool installation is already running"
+                                            let hover = if will_queue {
+                                                "Queue this tool's isolated environment to install right after the current installation finishes"
                                             } else {
                                                 "Install this tool's isolated Pixi environment locally"
                                             };
                                             if ui
-                                                .add_enabled(busy_tid.is_none() && !bulk_busy, btn)
+                                                .add(btn)
                                                 .on_hover_text(hover)
                                                 .clicked()
                                             {
@@ -3818,6 +3918,34 @@ impl LocalBiolabApp {
                         }
                     }
 
+                    if node.mode == "local" {
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Extra CLI flags (optional)")
+                                .font(semibold_font(12.0))
+                                .color(pal.ink),
+                        )
+                        .on_hover_text(
+                            "Pass custom flags to the local tool command (space-separated; quotes supported). Saved in presets and exported Python scripts.",
+                        );
+                        ui.add_space(3.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut node.extra_args)
+                                .hint_text("e.g. --quiet --seed 42")
+                                .font(egui::FontId::monospace(11.5))
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Appended directly to this step's local CLI command when run or exported.",
+                            )
+                            .size(11.0)
+                            .color(pal.ink_secondary),
+                        );
+                    }
+
                     ui.add_space(8.0);
                     ui.separator();
                     ui.add_space(8.0);
@@ -3832,6 +3960,10 @@ impl LocalBiolabApp {
 
         if close_clicked {
             self.selected_node = None;
+        }
+        if let Some(tid) = unqueue_tool_id {
+            self.install_queue.retain(|q| q != &tid);
+            self.banner = Some((false, format!("Removed {tid} from install queue.")));
         }
         if let Some(tid) = install_tool_id {
             self.spawn_install_tool(ctx, tid);
@@ -4292,6 +4424,7 @@ impl LocalBiolabApp {
         let title = format!("Docking Search Box Preview — {}", self.docking_popup.node_name);
         let mut win = egui::Window::new(title)
             .id(win_id)
+            .order(egui::Order::Foreground)
             .open(&mut keep_open)
             .collapsible(false)
             .resizable(true)
@@ -4763,6 +4896,7 @@ impl LocalBiolabApp {
 
         egui::Window::new("Bulk Local Tool Installer")
             .id(egui::Id::new("bulk_tool_installer_win"))
+            .order(egui::Order::Foreground)
             .open(&mut keep_open)
             .collapsible(false)
             .resizable(true)
@@ -7402,6 +7536,16 @@ impl eframe::App for LocalBiolabApp {
 
                 match self.active_tab {
                     AppTab::Workbench => {
+                        let canvas_modal_open = self.bulk_install_open
+                            || self.docking_popup.open
+                            || self.run_resources_open
+                            || egui::Popup::is_any_open(ctx);
+                        ctx.data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new("localbiolab_canvas_modal_open"),
+                                canvas_modal_open,
+                            );
+                        });
                         let snarl_id = egui::Id::new(("localbiolab_snarl", self.snarl_epoch));
                         let mut viewer = BioViewer::new(
                             snarl_id,
@@ -7559,6 +7703,7 @@ mod tests {
             tool_search: String::new(),
             collapsed_categories: HashSet::new(),
             busy_tool_id: None,
+            install_queue: VecDeque::new(),
             bulk_install_open: false,
             bulk_install_selected: BTreeSet::new(),
             bulk_install_search: String::new(),
@@ -7794,6 +7939,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -7844,6 +7990,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8202,6 +8349,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8215,6 +8363,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8228,6 +8377,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8297,6 +8447,7 @@ mod tests {
                 cpu_cores: Some(2),
                 pause_after: true,
                 parameters: serde_json::Map::new(),
+                extra_args: "--quiet --seed 7".to_string(),
                 inputs: BTreeMap::new(),
             }],
             edges: Vec::new(),
@@ -8328,11 +8479,16 @@ mod tests {
         let back = snarl_to_preset(&snarl, preset.metadata.clone(), &empty_wp, &[]);
         assert_eq!(back.nodes.len(), 1);
         assert!(back.nodes[0].pause_after);
+        assert_eq!(back.nodes[0].extra_args, "--quiet --seed 7");
 
         preset.nodes[0].pause_after = false;
+        preset.nodes[0].extra_args.clear();
         let snarl2 = crate::graph::load_preset_into_snarl(&preset, &tools, None, None);
         let back2 = snarl_to_preset(&snarl2, preset.metadata, &empty_wp, &[]);
         assert!(!back2.nodes[0].pause_after);
+        assert!(back2.nodes[0].extra_args.is_empty());
+        let back2_json = serde_json::to_string(&back2.nodes[0]).unwrap();
+        assert!(!back2_json.contains("extra_args"));
 
         let status: RunJobStatus = serde_json::from_value(serde_json::json!({
             "job_id": "abc123",
@@ -8391,6 +8547,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8472,6 +8629,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8485,6 +8643,7 @@ mod tests {
                 cpu_cores: 1,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8631,6 +8790,7 @@ mod tests {
                 cpu_cores: 2,
                 pause_after: false,
                 parameters: serde_json::Map::new(),
+                extra_args: String::new(),
                 static_inputs: BTreeMap::new(),
                 run_status: None,
             },
@@ -8658,5 +8818,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn install_queue_queues_without_duplicates_while_busy_and_skips_installed_on_drain() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(ThemeMode::Dark);
+        let mut app = test_app_with_results(pal);
+        let mk_tool = |id: &str, installed: bool| -> ToolSummary {
+            serde_json::from_value(serde_json::json!({
+                "manifest": {
+                    "schema_version": "1.0",
+                    "id": id,
+                    "name": id,
+                    "version": "1.0",
+                    "category": "sequence-qc",
+                    "description": { "summary": "s", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                    "ports": { "inputs": [], "outputs": [] },
+                    "parameters": [],
+                    "backends": {},
+                    "license": "MIT"
+                },
+                "installed": installed,
+                "active_mode": "local",
+                "warnings": {}
+            }))
+            .unwrap()
+        };
+        app.tools.push(mk_tool("tool-a", false));
+        app.tools.push(mk_tool("tool-b", true));
+        app.tools.push(mk_tool("tool-c", false));
+
+        app.busy_tool_id = Some("tool-a".to_string());
+        app.spawn_install_tool(&ctx, "tool-a".to_string());
+        app.spawn_install_tool(&ctx, "tool-b".to_string());
+        app.spawn_install_tool(&ctx, "tool-c".to_string());
+        app.spawn_install_tool(&ctx, "tool-c".to_string());
+
+        assert_eq!(app.install_queue.len(), 2);
+        assert_eq!(app.install_queue[0], "tool-b");
+        assert_eq!(app.install_queue[1], "tool-c");
+
+        app.busy_tool_id = None;
+        app.install_queue.pop_back();
+        app.drain_install_queue(&ctx);
+        assert!(app.install_queue.is_empty());
+        assert!(app.busy_tool_id.is_none());
     }
 }

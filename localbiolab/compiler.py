@@ -4,20 +4,50 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
+import re
+import shlex
 import textwrap
 from typing import Any
 
 import yaml
 
+from localbiolab import __version__
 from localbiolab.registry import ToolPlugin, ToolRegistry, resolve_port_type
 from localbiolab.schema import ManifestValidationError, validate_preset
 from localbiolab.types import is_compatible
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_.]+)\}")
 
 
 class GraphValidationError(ValueError):
     """Raised when a pipeline preset has unknown nodes, bad wiring, or cycles."""
+
+
+def parse_extra_args(raw: str | None) -> list[str]:
+    """Split an optional shell-style extra CLI flags string into argv tokens."""
+    if raw is None:
+        return []
+    text = str(raw).strip()
+    if not text:
+        return []
+    return shlex.split(text)
+
+
+def format_tool_env_summary(plugin: ToolPlugin) -> str:
+    """Return a comma-separated summary of declared local Conda and PyPI package constraints."""
+    local_cfg = plugin.backends.get("local")
+    if not local_cfg:
+        return ""
+    env_cfg = local_cfg.get("env") or {}
+    specs: list[str] = []
+    for pkg, ver in (env_cfg.get("dependencies") or {}).items():
+        v = str(ver).strip()
+        specs.append(f"{pkg}{v}" if v and v[0] in "=<>!~" else f"{pkg}={v}")
+    for pkg, ver in (env_cfg.get("pypi_dependencies") or {}).items():
+        v = str(ver).strip()
+        specs.append(f"pypi:{pkg}{v}" if v else f"pypi:{pkg}")
+    return ", ".join(specs)
 
 
 def merge_node_params(plugin: ToolPlugin, raw_params: dict[str, Any] | None) -> dict[str, Any]:
@@ -60,6 +90,14 @@ def validate_graph(preset: dict[str, Any], registry: ToolRegistry) -> list[str]:
             raise GraphValidationError(
                 f"Node '{nid}' requests mode '{mode}', not supported by '{plugin.id}'."
             )
+        extra_raw = node.get("extra_args")
+        if extra_raw is not None:
+            try:
+                parse_extra_args(str(extra_raw))
+            except ValueError as exc:
+                raise GraphValidationError(
+                    f"Node '{nid}' ({plugin.id}) has malformed extra_args: {exc}"
+                ) from exc
         nodes_by_id[nid] = node
         plugins_by_id[nid] = plugin
         params_by_id[nid] = merge_node_params(plugin, node.get("parameters"))
@@ -127,7 +165,103 @@ _NODE_KEY_ORDER = (
     "pause_after",
     "inputs",
     "parameters",
+    "extra_args",
 )
+
+
+def _output_port_filename(port: dict[str, Any], params: dict[str, Any]) -> str:
+    fname = str(port.get("filename") or f"{port['name']}.out")
+    if "type_from_param" in port:
+        resolved = resolve_port_type(port, params)
+        ext_map = {
+            "sequence.protein.fasta": ".fasta",
+            "sequence.dna.fasta": ".fasta",
+            "sequence.any.fasta": ".fasta",
+            "sequence.genbank": ".gbk",
+            "reads.fastq": ".fastq",
+            "reads.sam": ".sam",
+            "reads.bam": ".bam",
+            "variants.vcf": ".vcf",
+            "alignment.msa.fasta": ".fasta",
+            "alignment.stockholm": ".sto",
+            "structure.mmcif": ".cif",
+            "structure.pdb": ".pdb",
+            "structure.pdbqt": ".pdbqt",
+            "ligand.sdf": ".sdf",
+            "ligand.mol2": ".mol2",
+            "ligand.pdbqt": ".pdbqt",
+            "table.tsv": ".tsv",
+            "table.csv": ".csv",
+            "report.json": ".json",
+            "report.html": ".html",
+            "image.png": ".png",
+        }
+        ext = ext_map.get(resolved)
+        if ext:
+            fname = f"{Path(fname).stem}{ext}"
+    return fname
+
+
+def _preview_local_command(
+    plugin: ToolPlugin,
+    nid: str,
+    node: dict[str, Any],
+    merged_params: dict[str, Any],
+    incoming_edges: list[tuple[str, str, str]],
+    plugins_by_id: dict[str, ToolPlugin],
+    params_by_id: dict[str, dict[str, Any]],
+) -> str | None:
+    """Render a portable human-readable CLI command preview for documentation comments."""
+    local_cfg = plugin.backends.get("local")
+    if not local_cfg:
+        return None
+    template = local_cfg.get("command") or []
+    if not template:
+        return None
+
+    in_map: dict[str, str] = {
+        k: str(v) for k, v in (node.get("inputs") or {}).items()
+    }
+    for to_port, from_node, from_port in incoming_edges:
+        src_plugin = plugins_by_id[from_node]
+        src_port = src_plugin.output_port(from_port)
+        src_fname = _output_port_filename(src_port, params_by_id[from_node])
+        in_map[to_port] = f"<run_dir>/{from_node}/{src_fname}"
+
+    out_map: dict[str, str] = {
+        p["name"]: f"<run_dir>/{nid}/{_output_port_filename(p, merged_params)}"
+        for p in plugin.ports["outputs"]
+    }
+    optional_inputs = {p["name"] for p in plugin.ports["inputs"] if not p["required"]}
+    cores_str = str(node.get("cpu_cores") or "auto")
+    tool_dir_str = f"tools/{plugin.category}/{plugin.id}"
+
+    def _sub(token_key: str) -> str:
+        if token_key == "resources.cpu_cores":
+            return cores_str
+        if token_key == "tool_dir":
+            return tool_dir_str
+        group, _, key = token_key.partition(".")
+        if group == "inputs":
+            if key in in_map:
+                return in_map[key]
+            if key in optional_inputs:
+                return ""
+        if group == "outputs" and key in out_map:
+            return out_map[key]
+        if group == "params" and key in merged_params:
+            return str(merged_params[key])
+        return f"{{{token_key}}}"
+
+    cmd_tokens = [_PLACEHOLDER_RE.sub(lambda m: _sub(m.group(1)), part) for part in template]
+    extra_tokens = parse_extra_args(node.get("extra_args"))
+    if extra_tokens:
+        cmd_tokens.extend(extra_tokens)
+    preview = shlex.join(cmd_tokens)
+    stdout_to = local_cfg.get("stdout_to")
+    if stdout_to and stdout_to in out_map:
+        preview = f"{preview} > {shlex.quote(out_map[stdout_to])}"
+    return preview
 
 
 def _format_py(value: Any, indent: int = 0) -> str:
@@ -178,6 +312,11 @@ def compile_script(
     """Compile a validated preset into a readable standalone Python runner script."""
     order = validate_graph(preset, registry)
     nodes_by_id = {n["id"]: n for n in preset["nodes"]}
+    plugins_by_id = {nid: registry.get(n["tool_id"]) for nid, n in nodes_by_id.items()}
+    params_by_id = {
+        nid: merge_node_params(plugins_by_id[nid], n.get("parameters"))
+        for nid, n in nodes_by_id.items()
+    }
     rank_by_id = {nid: idx for idx, nid in enumerate(order)}
 
     incoming: dict[str, list[tuple[str, str, str]]] = {nid: [] for nid in order}
@@ -188,7 +327,10 @@ def compile_script(
 
     title = str(preset["metadata"]["name"]).replace('"""', '\\"\\"\\"')
     raw_desc = str(preset["metadata"].get("description") or "").strip().replace('"""', '\\"\\"\\"')
-    doc_lines = [f"Standalone LocalBiolab pipeline script: {title}"]
+    doc_lines = [
+        f"Standalone LocalBiolab pipeline script: {title}",
+        f"LocalBiolab version: {__version__}",
+    ]
     if raw_desc:
         doc_lines.append("")
         doc_lines.extend(textwrap.wrap(raw_desc, width=88))
@@ -198,6 +340,7 @@ def compile_script(
             "Usage:",
             "    python3 pipeline.py --run-dir runs/my_run",
             "    python3 pipeline.py --dry-run",
+            "    python3 pipeline.py --print-commands",
         ]
     )
 
@@ -207,21 +350,53 @@ def compile_script(
 
     for idx, nid in enumerate(order, 1):
         node = nodes_by_id[nid]
-        plugin = registry.get(node["tool_id"])
+        plugin = plugins_by_id[nid]
+        tool_ver = str(node.get("tool_version") or plugin.version)
+        merged_params = params_by_id[nid]
         mode = node.get("mode") or (
             "online" if "online" in plugin.backends and "local" not in plugin.backends else "auto"
         )
         cores = node.get("cpu_cores", "auto")
-        summary_tag = f"mode={mode}, cores={cores}"
+        summary_tag = f"v{tool_ver}, mode={mode}, cores={cores}"
+        env_summary = format_tool_env_summary(plugin)
+        cmd_preview = _preview_local_command(
+            plugin=plugin,
+            nid=nid,
+            node=node,
+            merged_params=merged_params,
+            incoming_edges=incoming[nid],
+            plugins_by_id=plugins_by_id,
+            params_by_id=params_by_id,
+        )
 
-        overview_lines.append(f"# {idx:2d}. {nid}  -  {plugin.name} ({plugin.id})  [{summary_tag}]")
+        overview_lines.append(
+            f"# {idx:2d}. {nid}  -  {plugin.name} ({plugin.id}@{tool_ver})  [{summary_tag}]"
+        )
+        if env_summary:
+            overview_lines.append(f"#       env: {env_summary}")
+        if cmd_preview:
+            overview_lines.append(f"#       cmd: {cmd_preview}")
         for to_port, from_node, from_port in incoming[nid]:
             overview_lines.append(f"#       <- {to_port} from {from_node}.{from_port}")
         for port_name, path_val in (node.get("inputs") or {}).items():
             overview_lines.append(f"#       <- {port_name} = {path_val!r}")
 
-        formatted_step = _indent_block(_format_py(_ordered_node_dict(node)), 4)
-        step_blocks.append(f"    # Step {idx}: {plugin.name} ({summary_tag})\n{formatted_step},")
+        frozen_node = dict(node)
+        frozen_node["tool_version"] = tool_ver
+        frozen_node["parameters"] = merged_params
+        extra_str = str(frozen_node.get("extra_args") or "").strip()
+        if extra_str:
+            frozen_node["extra_args"] = extra_str
+        else:
+            frozen_node.pop("extra_args", None)
+
+        formatted_step = _indent_block(_format_py(_ordered_node_dict(frozen_node)), 4)
+        step_hdr = [f"    # Step {idx}: {plugin.name} ({plugin.id} {summary_tag})"]
+        if env_summary:
+            step_hdr.append(f"    # Env: {env_summary}")
+        if cmd_preview:
+            step_hdr.append(f"    # Command: {cmd_preview}")
+        step_blocks.append("\n".join(step_hdr) + f"\n{formatted_step},")
 
     sorted_edges = sorted(
         preset["edges"],
@@ -259,6 +434,7 @@ def compile_script(
         "",
         "import argparse",
         "from pathlib import Path",
+        "import shlex",
         "",
         "from localbiolab.env_manager import EnvManager",
         "from localbiolab.registry import ToolRegistry",
@@ -294,11 +470,27 @@ def compile_script(
         '    parser = argparse.ArgumentParser(description="Run exported LocalBiolab pipeline.")',
         '    parser.add_argument("--run-dir", type=Path, default=Path("runs/latest"), help="Directory for staged outputs and logs.")',
         '    parser.add_argument("--tools-dir", type=Path, default=Path("tools"), help="Path to LocalBiolab tool manifests.")',
-        '    parser.add_argument("--dry-run", action="store_true", help="Print planned commands without executing tools.")',
+        '    parser.add_argument("--dry-run", action="store_true", help="Validate and inspect without executing tools.")',
+        '    parser.add_argument("--print-commands", action="store_true", help="Print resolved CLI commands per step and exit.")',
         "    args = parser.parse_args()",
         "    registry = ToolRegistry.discover([args.tools_dir])",
         "    env_manager = EnvManager()",
-        "    run_preset(PRESET, registry, env_manager, args.run_dir, dry_run=args.dry_run)",
+        "    manifest = run_preset(",
+        "        PRESET,",
+        "        registry,",
+        "        env_manager,",
+        "        args.run_dir,",
+        "        dry_run=(args.dry_run or args.print_commands),",
+        "    )",
+        "    if args.print_commands:",
+        '        for step_id in manifest.get("execution_order", []):',
+        '            rec = (manifest.get("nodes") or {}).get(step_id, {})',
+        '            ver = rec.get("tool_version", "")',
+        '            hdr = f"[{step_id}]" + (f" (v{ver})" if ver else "")',
+        '            if rec.get("mode") == "local" and rec.get("command"):',
+        '                print(f"{hdr} {shlex.join(str(x) for x in rec[\'command\'])}")',
+        "            else:",
+        '                print(f"{hdr} online:{rec.get(\'provider\', \'api\')}")',
         "    return 0",
         "",
         "",

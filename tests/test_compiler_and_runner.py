@@ -12,11 +12,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from localbiolab.compiler import GraphValidationError, compile_script, load_preset, validate_graph
-from localbiolab.env_manager import EnvManager
+from localbiolab import __version__ as LOCALBIOLAB_VERSION
+from localbiolab.compiler import GraphValidationError, compile_script, load_preset, parse_extra_args, validate_graph
+from localbiolab.env_manager import EnvManager, EnvManagerError
 from localbiolab.hardware import HostHardware, check_requirements, clamp_cpu_cores, detect_hardware
 from localbiolab.registry import ToolRegistry
-from localbiolab.runner import RunController, render_command, run_preset
+from localbiolab.runner import ExecutionError, RunController, render_command, run_preset
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT / "tools"
@@ -231,6 +232,110 @@ class CompilerAndRunnerTests(unittest.TestCase):
             self.assertEqual(manifest["status"], "cancelled")
             self.assertEqual(events[-1]["state"], "cancelled")
             self.assertEqual(events[-1]["node_states"]["align"], "cancelled")
+
+    def test_compile_script_stamps_versions_defaults_extra_args_and_commands(self) -> None:
+        mini_preset = {
+            "schema_version": "1.0",
+            "metadata": {"name": "Provenance Export", "description": "Verify full flags and versions"},
+            "nodes": [
+                {
+                    "id": "align",
+                    "tool_id": "mafft-align",
+                    "mode": "local",
+                    "cpu_cores": 2,
+                    "parameters": {"strategy": "--auto"},
+                    "extra_args": "--quiet '--ep' 0.123",
+                    "inputs": {"sequences": "/tmp/example.fasta"},
+                }
+            ],
+            "edges": [],
+        }
+        mafft = self.registry.get("mafft-align")
+        source = compile_script(mini_preset, self.registry)
+        self.assertIn(f"LocalBiolab version: {LOCALBIOLAB_VERSION}", source)
+        self.assertIn(f"'tool_version': {mafft.version!r}", source)
+        self.assertIn("'maxiterate': 1000", source)
+        self.assertIn("'extra_args': \"--quiet '--ep' 0.123\"", source)
+        self.assertIn("# Command:", source)
+        self.assertIn("--quiet --ep 0.123", source)
+        self.assertIn("--print-commands", source)
+
+        ns: dict[str, object] = {}
+        exec(compile(source, "provenance_export.py", "exec"), ns)
+        reconstructed = ns["PRESET"]
+        self.assertEqual(validate_graph(reconstructed, self.registry), ["align"])
+
+    def test_runner_appends_extra_args_and_rejects_bad_quotes(self) -> None:
+        self.assertEqual(parse_extra_args("  --quiet  --label 'a b' "), ["--quiet", "--label", "a b"])
+        mafft = self.registry.get("mafft-align")
+        mini_preset = {
+            "schema_version": "1.0",
+            "metadata": {"name": "Extra Flags Run", "description": "Verify extra_args passed to argv"},
+            "nodes": [
+                {
+                    "id": "align",
+                    "tool_id": "mafft-align",
+                    "mode": "local",
+                    "cpu_cores": 2,
+                    "extra_args": "--quiet --ep 0.25",
+                    "inputs": {"sequences": ""},
+                }
+            ],
+            "edges": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            seq_file = tmp_path / "in.fasta"
+            seq_file.write_text(">a\nMKT\n>b\nMKA\n", encoding="utf-8")
+            mini_preset["nodes"][0]["inputs"]["sequences"] = str(seq_file)
+
+            hw = HostHardware("Linux", False, 4, 8.0, 50.0, None, 0.0, "pixi", "/usr/bin/pixi")
+            em = EnvManager(env_root=tmp_path / "envs", state_path=tmp_path / "state.json", hw=hw)
+
+            manifest = run_preset(mini_preset, self.registry, em, tmp_path / "dry", dry_run=True)
+            rec = manifest["nodes"]["align"]
+            self.assertEqual(rec["tool_version"], mafft.version)
+            self.assertEqual(rec["extra_args"], ["--quiet", "--ep", "0.25"])
+            self.assertEqual(rec["command"][-3:], ["--quiet", "--ep", "0.25"])
+
+            bad_preset = copy.deepcopy(mini_preset)
+            bad_preset["nodes"][0]["extra_args"] = '--unclosed "quote'
+            with self.assertRaises(GraphValidationError):
+                validate_graph(bad_preset, self.registry)
+            with self.assertRaises((GraphValidationError, ExecutionError)):
+                run_preset(bad_preset, self.registry, em, tmp_path / "bad", dry_run=True)
+
+    def test_env_manager_retries_transient_dns_failures_and_adds_wsl_hint(self) -> None:
+        mafft = self.registry.get("mafft-align")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            hw = HostHardware("Linux", True, 8, 16.0, 100.0, None, 0.0, "pixi", "/usr/bin/pixi")
+            em = EnvManager(env_root=tmp_path / "envs", state_path=tmp_path / "state.json", hw=hw)
+
+            dns_fail = subprocess.CompletedProcess(
+                ["pixi"],
+                1,
+                "",
+                "Error: Request failed after 3 retries\ndns error\nfailed to lookup address information: Try again",
+            )
+            ok_res = subprocess.CompletedProcess(["pixi"], 0, "ok", "")
+
+            with (
+                patch("localbiolab.env_manager.time.sleep") as mock_sleep,
+                patch("localbiolab.env_manager.subprocess.run", side_effect=[dns_fail, ok_res]) as mock_run,
+            ):
+                cmd = em.install_local_env(mafft, dry_run=False)
+                self.assertEqual(cmd[:3], ["/usr/bin/pixi", "install", "--manifest-path"])
+                self.assertEqual(mock_run.call_count, 2)
+                self.assertEqual(mock_sleep.call_count, 1)
+
+            with (
+                patch("localbiolab.env_manager.time.sleep"),
+                patch("localbiolab.env_manager.subprocess.run", return_value=dns_fail),
+            ):
+                with self.assertRaises(EnvManagerError) as ctx:
+                    em.install_local_env(mafft, dry_run=False)
+                self.assertIn("wsl --shutdown", str(ctx.exception))
 
 
 if __name__ == "__main__":

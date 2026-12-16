@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from localbiolab.compiler import merge_node_params, validate_graph
+from localbiolab.compiler import merge_node_params, parse_extra_args, validate_graph
 from localbiolab.env_manager import EnvManager
 from localbiolab.hardware import check_requirements, clamp_cpu_cores
 from localbiolab.registry import ToolPlugin, ToolRegistry, resolve_port_type
@@ -240,6 +240,7 @@ def execute_node(
     dry_run: bool = False,
     on_detail: Callable[[str], None] | None = None,
     controller: RunController | None = None,
+    extra_args: str | None = None,
 ) -> dict[str, Any]:
     """Execute a single tool node in local or online mode and verify declared outputs."""
     if controller is not None and controller.cancel_requested:
@@ -250,6 +251,12 @@ def execute_node(
     if mode == "local":
         local_cfg = plugin.backends["local"]
         optional_inputs = {p["name"] for p in plugin.ports["inputs"] if not p["required"]}
+        try:
+            extra_tokens = parse_extra_args(extra_args)
+        except ValueError as exc:
+            raise ExecutionError(
+                f"Invalid extra_args for tool '{plugin.id}': {exc}"
+            ) from exc
         raw_cmd = render_command(
             local_cfg["command"],
             inputs=inputs,
@@ -259,17 +266,23 @@ def execute_node(
             tool_dir=plugin.directory,
             optional_inputs=optional_inputs,
         )
+        if extra_tokens:
+            raw_cmd = [*raw_cmd, *extra_tokens]
         wrapped_cmd = (
             raw_cmd if dry_run else env_manager.build_run_command(plugin, raw_cmd)
         )
         if dry_run:
-            return {
+            rep: dict[str, Any] = {
                 "mode": "local",
+                "tool_version": plugin.version,
                 "command": wrapped_cmd,
                 "cpu_cores": cpu_cores,
                 "duration_s": 0.0,
                 "dry_run": True,
             }
+            if extra_tokens:
+                rep["extra_args"] = extra_tokens
+            return rep
         if on_detail is not None:
             on_detail(f"Running {plugin.name} ({cpu_cores} core{'s' if cpu_cores != 1 else ''})...")
         child_env = os.environ.copy()
@@ -282,6 +295,8 @@ def execute_node(
         max_ram_gb = env_manager.get_default_ram_gb()
         if max_ram_gb is not None:
             child_env["LOCALBIOLAB_MAX_RAM_GB"] = f"{max_ram_gb:.2f}"
+        if extra_args and str(extra_args).strip():
+            child_env["LOCALBIOLAB_EXTRA_ARGS"] = str(extra_args).strip()
         proc = subprocess.Popen(
             wrapped_cmd,
             shell=False,
@@ -314,16 +329,20 @@ def execute_node(
             outputs[stdout_to].write_text(stdout_text, encoding="utf-8")
         record: dict[str, Any] = {
             "mode": "local",
+            "tool_version": plugin.version,
             "command": wrapped_cmd,
             "cpu_cores": cpu_cores,
             "duration_s": round(time.monotonic() - t0, 3),
         }
+        if extra_tokens:
+            record["extra_args"] = extra_tokens
     elif mode == "online":
         online_cfg = plugin.backends["online"]
         adapter_path = (plugin.directory / online_cfg["adapter"]).resolve()
         if dry_run:
             return {
                 "mode": "online",
+                "tool_version": plugin.version,
                 "provider": online_cfg["provider"],
                 "adapter": str(adapter_path),
                 "duration_s": 0.0,
@@ -356,6 +375,7 @@ def execute_node(
             raise RunCancelledError("Pipeline stopped by user.")
         record = {
             "mode": "online",
+            "tool_version": plugin.version,
             "provider": online_cfg["provider"],
             "details": adapter_meta,
             "duration_s": round(time.monotonic() - t0, 3),
@@ -502,6 +522,7 @@ def run_preset(
                 dry_run=dry_run,
                 on_detail=_detail_cb if on_progress is not None else None,
                 controller=controller,
+                extra_args=node.get("extra_args"),
             )
         except RunCancelledError:
             node_states[nid] = "cancelled"

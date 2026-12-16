@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,62 @@ def normalize_host_path(raw: str, is_wsl2: bool) -> Path:
 
 class EnvManagerError(RuntimeError):
     """Raised when environment installation, removal, or command wrapping fails."""
+
+
+_TRANSIENT_NET_MARKERS = (
+    "dns error",
+    "error resolving dns",
+    "failed to lookup address information",
+    "temporary failure in name resolution",
+    "could not resolve host",
+    "name or service not known",
+    "try again",
+    "connection reset",
+    "timed out",
+    "502 bad gateway",
+    "503 service unavailable",
+    "504 gateway timeout",
+)
+_DNS_NET_MARKERS = (
+    "dns error",
+    "error resolving dns",
+    "failed to lookup address information",
+    "temporary failure in name resolution",
+    "could not resolve host",
+    "name or service not known",
+)
+
+
+def _is_transient_network_error(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    return any(m in low for m in _TRANSIENT_NET_MARKERS)
+
+
+def _format_install_error(prefix: str, stderr: str) -> str:
+    msg = f"{prefix}: {(stderr or '').strip()}"
+    low = (stderr or "").lower()
+    if any(m in low for m in _DNS_NET_MARKERS):
+        msg += (
+            "\n\nHint: DNS lookup failed while contacting conda/PyPI repositories. "
+            "Check your internet/VPN connection, or in Windows PowerShell run `wsl --shutdown` and reopen LocalBiolab to refresh WSL2 networking."
+        )
+    return msg
+
+
+def _run_with_network_retries(
+    cmd: list[str],
+    max_attempts: int = 3,
+    base_delay_s: float = 2.0,
+) -> subprocess.CompletedProcess[str]:
+    """Run a package install command and retry briefly on transient DNS/network hiccups."""
+    res: subprocess.CompletedProcess[str] | None = None
+    for attempt in range(1, max_attempts + 1):
+        res = subprocess.run(cmd, shell=False, capture_output=True, text=True)
+        if res.returncode == 0 or attempt >= max_attempts or not _is_transient_network_error(res.stderr):
+            return res
+        time.sleep(base_delay_s * attempt)
+    assert res is not None
+    return res
 
 
 class EnvManager:
@@ -260,10 +317,13 @@ class EnvManager:
                 cmd.append(self._format_micromamba_dep(pkg, spec))
 
         if not dry_run:
-            res = subprocess.run(cmd, shell=False, capture_output=True, text=True)
+            res = _run_with_network_retries(cmd)
             if res.returncode != 0:
                 raise EnvManagerError(
-                    f"Failed installing environment for '{plugin.id}': {res.stderr.strip()}"
+                    _format_install_error(
+                        f"Failed installing environment for '{plugin.id}'",
+                        res.stderr,
+                    )
                 )
             if self.hw.env_backend == "micromamba" and pypi_deps:
                 prefix = env_dir / "prefix"
@@ -288,10 +348,13 @@ class EnvManager:
                     "--no-input",
                     *pip_specs,
                 ]
-                pip_res = subprocess.run(pip_cmd, shell=False, capture_output=True, text=True)
+                pip_res = _run_with_network_retries(pip_cmd)
                 if pip_res.returncode != 0:
                     raise EnvManagerError(
-                        f"Failed installing PyPI packages for '{plugin.id}': {pip_res.stderr.strip()}"
+                        _format_install_error(
+                            f"Failed installing PyPI packages for '{plugin.id}'",
+                            pip_res.stderr,
+                        )
                     )
         return cmd
 

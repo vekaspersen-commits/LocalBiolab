@@ -253,6 +253,7 @@ PRESET_SCHEMA: dict[str, Any] = {
                     "cpu_cores": {"type": "integer", "minimum": 1},
                     "pause_after": {"type": "boolean"},
                     "parameters": {"type": "object"},
+                    "extra_args": {"type": "string"},
                     "inputs": {"type": "object"},
                 },
             },

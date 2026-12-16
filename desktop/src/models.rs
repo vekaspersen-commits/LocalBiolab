@@ -170,6 +170,8 @@ pub struct PresetNode {
     pub pause_after: bool,
     #[serde(default)]
     pub parameters: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub extra_args: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<String, String>,
 }
