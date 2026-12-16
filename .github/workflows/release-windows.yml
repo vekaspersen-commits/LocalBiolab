@@ -1,4 +1,4 @@
-name: Build Windows Installer (SignPath Ready)
+name: Build Windows Installer
 
 on:
   push:
@@ -179,27 +179,10 @@ jobs:
           & $makensis localbiolab.nsi
           Pop-Location
 
-      - name: Upload unsigned Windows installer artifact (consumed by SignPath)
+      - name: Upload Windows installer artifact
         id: upload-installer
         uses: actions/upload-artifact@v4
         with:
           name: localbiolab-windows-installer
           path: installer/dist/LocalBiolab-Setup-*.exe
           if-no-files-found: error
-
-  # Uncomment after SignPath Foundation approves the repository and add SIGNPATH_API_TOKEN as a GitHub Secret:
-  # sign-installer:
-  #   name: Sign Installer via SignPath
-  #   needs: build-windows
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - name: Submit signing request to SignPath
-  #       uses: signpath/github-action-submit-signing-request@v2
-  #       with:
-  #         api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-  #         organization-id: "<your-signpath-organization-id>"
-  #         project-slug: "localbiolab"
-  #         signing-policy-slug: "release-signing"
-  #         github-artifact-id: ${{ needs.build-windows.outputs.artifact-id }}
-  #         wait-for-completion: true
-  #         output-artifact-directory: signed-installer
