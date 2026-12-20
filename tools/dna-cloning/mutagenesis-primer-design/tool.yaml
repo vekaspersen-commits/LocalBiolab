@@ -1,0 +1,124 @@
+schema_version: "1.0"
+id: mutagenesis-primer-design
+name: Site-Directed Mutagenesis Primer Designer
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Designs Q5 back-to-back or QuikChange overlapping site-directed mutagenesis primers from DNA sequences and mutation lists (including ThermoMPNN, MPNN, or custom mutation tables), optimizing host codons with Primer3 (primer3-py) thermodynamics, hairpin, and dimer screening.
+  when_to_use: Use after predicting beneficial mutations (e.g. ThermoMPNN ddG or active-site scans) to generate ready-to-order forward/reverse primers and mutated CDS FASTAs. Uses Primer3 (GPL-2.0) thermodynamic alignment models.
+  citation: "Untergasser et al., NAR 2012 (Primer3 / primer3-py); NEB Q5 SDM Protocol"
+  docs_url: "https://nebasechanger.neb.com/"
+ports:
+  inputs:
+    - name: dna_sequence
+      label: Template Coding DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: mutation_table
+      label: Mutation / ddG Table (Optional TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: primers_table
+      label: SDM Primer Orders (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: sdm_primers.tsv
+    - name: mutant_cds
+      label: Mutated CDS Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+      filename: mutant_sequences.fasta
+    - name: overview_plot
+      label: Primer Tm & Length QC Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: sdm_overview.png
+    - name: summary_report
+      label: Mutagenesis Design Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: sdm_summary.json
+parameters:
+  - name: mutations
+    label: Explicit Mutations (e.g. A10V, G25D)
+    type: string
+    default: ""
+    help: Comma- or space-separated 1-based amino acid mutations (e.g. "A10V, G25D"). Combined with or used instead of an optional mutation table.
+  - name: max_mutations
+    label: Max Mutations to Design
+    type: integer
+    default: 10
+    min: 1
+    max: 50
+    help: Maximum number of top-ranked mutations to design primers for (prioritizes lowest ddG when reading ThermoMPNN tables).
+  - name: protocol
+    label: Mutagenesis PCR Protocol
+    type: enum
+    default: "q5_back_to_back"
+    options: ["q5_back_to_back", "quikchange_overlapping"]
+    help: "q5_back_to_back: NEB Q5 non-overlapping exponential amplification; quikchange_overlapping: full-overlap whole-plasmid primers centered on mutation."
+  - name: host_organism
+    label: Expression Host (Codon Selection)
+    type: enum
+    default: "e_coli"
+    options: ["e_coli", "s_cerevisiae", "human"]
+    help: Selects the preferred high-frequency codon in the target expression organism for each engineered substitution.
+  - name: target_tm_c
+    label: Target 3'-Annealing Tm (C)
+    type: number
+    default: 62.0
+    min: 50.0
+    max: 75.0
+    help: Desired SantaLucia melting temperature (Celsius) for primer-template annealing arms.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+        pip: "*"
+      pypi_dependencies:
+        primer3-py: ">=2.0"
+    command:
+      - "python"
+      - "{tool_dir}/design_sdm.py"
+      - "--dna"
+      - "{inputs.dna_sequence}"
+      - "--mutation-table={inputs.mutation_table}"
+      - "--primers-out"
+      - "{outputs.primers_table}"
+      - "--fasta-out"
+      - "{outputs.mutant_cds}"
+      - "--plot-out"
+      - "{outputs.overview_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--mutations={params.mutations}"
+      - "--max-mutations={params.max_mutations}"
+      - "--protocol={params.protocol}"
+      - "--host={params.host_organism}"
+      - "--target-tm={params.target_tm_c}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 185
+      db_size_gb: 0
+license: GPL-2.0-only

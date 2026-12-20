@@ -1,0 +1,103 @@
+schema_version: "1.0"
+id: rna-alifold
+name: RNAalifold Consensus RNA Structure
+version: "1.0.0"
+category: alignment
+description:
+  summary: Predicts evolutionary consensus RNA secondary structures and base-pair covariation support from aligned RNA/cDNA sequences using ViennaRNA RNAalifold, exporting Stockholm annotations and a structural arc diagram.
+  when_to_use: Use on an aligned RNA MSA (riboswitches, tRNAs, sgRNA scaffolds, viral UTRs) to find evolutionarily conserved helices supported by compensatory mutations.
+  citation: "Bernhart et al., BMC Bioinformatics 2008 (RNAalifold)"
+  docs_url: "https://www.tbi.univie.ac.at/RNA/"
+ports:
+  inputs:
+    - name: rna_msa
+      label: Aligned RNA/DNA Sequences (FASTA MSA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: structure_table
+      label: Consensus Base Pairs & Covariation (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: consensus_structure.tsv
+    - name: consensus_stockholm
+      label: Consensus Structure Alignment (Stockholm)
+      type: alignment.stockholm
+      cardinality: multi
+      required: true
+      filename: rnaalifold_consensus.sto
+    - name: arc_plot
+      label: Consensus Base-Pair Arc Diagram (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: rna_consensus_arc.png
+    - name: summary_report
+      label: RNAalifold Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: rnaalifold_summary.json
+parameters:
+  - name: temperature_c
+    label: Folding Temperature (C)
+    type: number
+    default: 37.0
+    min: 4.0
+    max: 80.0
+    help: Folding temperature in Celsius for consensus MFE and partition function calculations.
+  - name: ribosum_scoring
+    label: Use RIBOSUM Base-Pair Substitution Matrix
+    type: boolean
+    default: true
+    help: Weights compensatory base-pair covariation using RIBOSUM evolutionary log-odds scores.
+  - name: cv_factor
+    label: Covariance Weight Factor
+    type: number
+    default: 1.0
+    min: 0.0
+    max: 5.0
+    help: Scaling weight applied to compensatory mutation support in consensus folding (1.0 = ViennaRNA default).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        viennarna: ">=2.6"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/run_alifold.py"
+      - "--msa"
+      - "{inputs.rna_msa}"
+      - "--table-out"
+      - "{outputs.structure_table}"
+      - "--sto-out"
+      - "{outputs.consensus_stockholm}"
+      - "--plot-out"
+      - "{outputs.arc_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--temp={params.temperature_c}"
+      - "--ribosum={params.ribosum_scoring}"
+      - "--cv-fact={params.cv_factor}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: ViennaRNA-License
+upstream_constraints: "ViennaRNA is free for research, educational, and commercial use and modification, but may not be redistributed for a fee and commercial product inclusion requires contacting the University of Vienna authors."

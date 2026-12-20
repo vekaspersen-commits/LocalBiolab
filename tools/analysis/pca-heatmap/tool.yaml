@@ -1,0 +1,108 @@
+schema_version: "1.0"
+id: pca-heatmap
+name: PCA & Clustered Expression Heatmap
+version: "1.0.0"
+category: analysis
+description:
+  summary: Performs Principal Component Analysis (PCA) across samples and renders a hierarchically clustered Z-score heatmap of the most variable genes or proteins.
+  when_to_use: Use alongside Differential Expression & Volcano Plot to inspect sample replicate clustering, detect outlier replicates or batch effects, and visualize expression patterns across conditions.
+  citation: "Pedregosa et al., JMLR 2011 (scikit-learn); Virtanen et al., Nat. Methods 2020 (SciPy)"
+  docs_url: "https://scikit-learn.org/stable/modules/decomposition.html#pca"
+ports:
+  inputs:
+    - name: matrix_table
+      label: Expression / Abundance Matrix (TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: pca_plot
+      label: Sample PCA Scatter Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: pca_plot.png
+    - name: heatmap_plot
+      label: Clustered Z-Score Heatmap (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: clustered_heatmap.png
+    - name: pca_coords
+      label: Sample PCA Coordinates (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: pca_coordinates.tsv
+    - name: summary_report
+      label: PCA & Heatmap Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: pca_heatmap_summary.json
+parameters:
+  - name: top_variable_genes
+    label: Top Variable Features in Heatmap
+    type: integer
+    default: 40
+    min: 5
+    max: 200
+    help: Number of highest-variance genes/proteins displayed in the clustered Z-score heatmap.
+  - name: log2_transform
+    label: Apply log2(x + 1) Transform
+    type: boolean
+    default: true
+    help: Apply log2(x + 1) before variance scaling (recommended for raw/normalized counts and intensities; disable if already log-transformed).
+  - name: cluster_samples
+    label: Cluster Sample Columns
+    type: boolean
+    default: true
+    help: Reorder sample columns using hierarchical clustering (Ward linkage) in the heatmap.
+  - name: cluster_features
+    label: Cluster Feature Rows
+    type: boolean
+    default: true
+    help: Reorder gene/protein rows using hierarchical clustering in the heatmap.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pandas: ">=2.1"
+        numpy: ">=1.26"
+        scipy: ">=1.11"
+        scikit-learn: ">=1.4"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/plot_pca_heatmap.py"
+      - "--input"
+      - "{inputs.matrix_table}"
+      - "--pca-out"
+      - "{outputs.pca_plot}"
+      - "--heatmap-out"
+      - "{outputs.heatmap_plot}"
+      - "--coords-out"
+      - "{outputs.pca_coords}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--top-genes={params.top_variable_genes}"
+      - "--log2={params.log2_transform}"
+      - "--cluster-samples={params.cluster_samples}"
+      - "--cluster-features={params.cluster_features}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: GPL-3.0-or-later

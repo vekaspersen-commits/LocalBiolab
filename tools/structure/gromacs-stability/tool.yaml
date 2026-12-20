@@ -1,0 +1,128 @@
+schema_version: "1.0"
+id: gromacs-stability
+name: GROMACS MD Stability, H-Bonds & Contacts
+version: "2026.3"
+category: structure
+description:
+  summary: Computes post-MD structural and thermodynamic stability metrics (protein & ligand RMSD, C-alpha RMSF, radius of gyration, H-bonds, equilibrated pocket contact persistence %, temperature/energy) and renders stability & contact persistence dashboards.
+  when_to_use: Use right after GROMACS Production MD Simulation to verify trajectory equilibration, binding-pose retention, flexible loops, and persistent protein-ligand pocket contacts.
+  citation: "Abraham et al., SoftwareX 2015 (GROMACS)"
+  docs_url: "https://manual.gromacs.org/current/user-guide/cmdline.html"
+ports:
+  inputs:
+    - name: trajectory_bundle
+      label: GROMACS Trajectory Bundle (.tar.gz)
+      type: md.trajectory_bundle
+      cardinality: single
+      required: true
+  outputs:
+    - name: rmsd_table
+      label: RMSD & Rg Time-Series (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: rmsd_trace.tsv
+    - name: rmsf_table
+      label: Per-Residue C-alpha RMSF (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: rmsf_per_residue.tsv
+    - name: stability_metrics
+      label: Stability Summary Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: stability_metrics.tsv
+    - name: contacts_table
+      label: Residue Contact Persistence Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: md_contact_persistence.tsv
+    - name: stability_plots
+      label: Stability Dashboard Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: stability_dashboard.png
+    - name: contacts_plot
+      label: MD Contact Persistence Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: md_contacts_plot.png
+    - name: stability_report
+      label: Stability & Contacts Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: stability_report.json
+parameters:
+  - name: equilibration_skip_pct
+    label: Equilibration Skip Window (%)
+    type: number
+    default: 10.0
+    min: 0.0
+    max: 50.0
+    help: Percentage of early production frames excluded when computing equilibrated mean/std RMSD, Rg, H-bond counts, and contact persistence.
+  - name: rmsd_stable_cutoff_nm
+    label: Backbone RMSD Stability Cutoff (nm)
+    type: number
+    default: 0.35
+    min: 0.05
+    max: 2.0
+    help: Mean equilibrated backbone RMSD threshold (nm; 0.35 nm = 3.5 A) used for the plain-English stability verdict.
+  - name: contact_cutoff_a
+    label: Pocket Contact Distance Cutoff (A)
+    type: number
+    default: 4.0
+    min: 2.5
+    max: 6.0
+    help: Maximum heavy-atom distance (Angstrom) between protein residues and ligand defining a trajectory pocket contact.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        gromacs: ">=2025.0"
+        matplotlib: ">=3.8"
+        numpy: ">=1.26"
+    command:
+      - "python"
+      - "{tool_dir}/analyze_stability.py"
+      - "--trajectory-bundle"
+      - "{inputs.trajectory_bundle}"
+      - "--rmsd-out"
+      - "{outputs.rmsd_table}"
+      - "--rmsf-out"
+      - "{outputs.rmsf_table}"
+      - "--metrics-out"
+      - "{outputs.stability_metrics}"
+      - "--contacts-out"
+      - "{outputs.contacts_table}"
+      - "--plot-out"
+      - "{outputs.stability_plots}"
+      - "--contacts-plot-out"
+      - "{outputs.contacts_plot}"
+      - "--report-out"
+      - "{outputs.stability_report}"
+      - "--skip-pct={params.equilibration_skip_pct}"
+      - "--rmsd-cutoff={params.rmsd_stable_cutoff_nm}"
+      - "--contact-cutoff={params.contact_cutoff_a}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 320
+      db_size_gb: 0
+license: LGPL-2.1-or-later

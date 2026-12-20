@@ -1,0 +1,70 @@
+schema_version: "1.0"
+id: muscle-align
+name: MUSCLE v5 Multiple Sequence Align
+version: "5.1.0"
+category: alignment
+description:
+  summary: Aligns protein sequences with MUSCLE v5 using the high-accuracy PPP (-align) or large-scale Super5 (-super5) algorithm.
+  when_to_use: Use as a high-accuracy alternative to MAFFT for small-to-medium alignments (-align) or fast divide-and-conquer alignment on >500 sequences (-super5).
+  citation: "Edgar, Nature Communications 2022 (MUSCLE v5)"
+  docs_url: "https://drive5.com/muscle5/manual/"
+ports:
+  inputs:
+    - name: sequences
+      label: Unaligned Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: alignment
+      label: Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+      filename: muscle_aligned.fasta
+parameters:
+  - name: algorithm
+    label: MUSCLE Algorithm
+    type: enum
+    default: "auto"
+    options: ["auto", "align", "super5"]
+    help: "'auto' uses accurate -align for <=500 sequences and -super5 for larger sets; or force either mode explicitly."
+  - name: perturb_seed
+    label: Perturbation Seed (0 = Default)
+    type: integer
+    default: 0
+    min: 0
+    max: 1000
+    help: Optional HMM perturbation seed (-perturb) for ensemble sensitivity analysis when using the -align mode.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        muscle: ">=5.1"
+    command:
+      - "python"
+      - "{tool_dir}/align.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--out"
+      - "{outputs.alignment}"
+      - "--algorithm={params.algorithm}"
+      - "--perturb-seed={params.perturb_seed}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 110
+      db_size_gb: 0
+license: GPL-3.0-only

@@ -1,0 +1,99 @@
+schema_version: "1.0"
+id: freesasa-sasa
+name: FreeSASA Solvent Accessibility
+version: "2.2.1"
+category: structure
+description:
+  summary: Computes per-residue and total solvent-accessible surface area (SASA) and writes a B-factor-annotated 3D structure using FreeSASA.
+  when_to_use: Use to distinguish buried core residues from solvent-exposed surface residues before choosing mutation sites, analyzing interfaces, or mapping binding pockets.
+  citation: "Mitternacht, F1000Research 2016 (FreeSASA)"
+  docs_url: "https://freesasa.github.io/"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: residue_sasa
+      label: Per-Residue SASA Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: freesasa_residues.tsv
+    - name: annotated_pdb
+      label: SASA-Annotated Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: freesasa_annotated.pdb
+    - name: summary_report
+      label: SASA Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: freesasa_summary.json
+parameters:
+  - name: algorithm
+    label: Surface Calculation Algorithm
+    type: enum
+    default: "LeeRichards"
+    options: ["LeeRichards", "ShrakeRupley"]
+    help: LeeRichards slices atoms into planes (smooth, standard); ShrakeRupley uses spherical test points around each atom.
+  - name: probe_radius
+    label: Solvent Probe Radius (A)
+    type: number
+    default: 1.4
+    min: 0.5
+    max: 5.0
+    help: Radius of the rolling solvent sphere in Angstroms (1.4 A represents a water molecule).
+  - name: n_slices
+    label: Integration Slices / Test Points
+    type: integer
+    default: 20
+    min: 5
+    max: 500
+    help: Number of slices per atom for Lee-Richards (default 20) or test points for Shrake-Rupley (e.g. 100).
+  - name: include_hetatm
+    label: Include HETATM Ligands & Ions
+    type: boolean
+    default: false
+    help: Include non-polymer HETATM records (ligands/cofactors) in the SASA calculation.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        freesasa: ">=2.2"
+    command:
+      - "python"
+      - "{tool_dir}/run_freesasa.py"
+      - "--input"
+      - "{inputs.structure}"
+      - "--table-out"
+      - "{outputs.residue_sasa}"
+      - "--pdb-out"
+      - "{outputs.annotated_pdb}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--algorithm={params.algorithm}"
+      - "--probe-radius={params.probe_radius}"
+      - "--n-slices={params.n_slices}"
+      - "--include-hetatm={params.include_hetatm}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 75
+      db_size_gb: 0
+license: MIT

@@ -1,0 +1,112 @@
+schema_version: "1.0"
+id: tmbed
+name: TMbed Transmembrane & Signal Peptide Predictor
+version: "1.0.0"
+category: analysis
+description:
+  summary: Predicts alpha-helical transmembrane domains, beta-barrel transmembrane strands, membrane orientation (in/out), and signal peptides from protein sequences using TMbed (ProtT5-XL-U50 protein language model embeddings).
+  when_to_use: Use as an open-source, publication-grade alternative to SignalP 6 / DeepTMHMM when profiling membrane proteins, secreted enzymes, or engineered signal peptides. Fast on GPU; also runs on CPU for smaller batches.
+  citation: "Bernhofer & Rost, BMC Bioinformatics 2022 (TMbed)"
+  docs_url: "https://github.com/BernhoferM/TMbed"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: topology_table
+      label: Predicted Membrane & SP Topology (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: tmbed_topology.tsv
+    - name: residue_table
+      label: Per-Residue TMbed Labels (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: tmbed_residues.tsv
+    - name: topology_plot
+      label: Domain, TM & Signal Peptide Architecture (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: tmbed_topology.png
+    - name: summary_report
+      label: TMbed Prediction Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: tmbed_summary.json
+parameters:
+  - name: compute_device
+    label: Compute Device
+    type: enum
+    default: "auto"
+    options: ["auto", "gpu", "cpu"]
+    help: "'auto' uses CUDA GPU when available and falls back to CPU; 'gpu' requests CUDA; 'cpu' forces CPU inference."
+  - name: batch_size
+    label: Embedding Batch Size (residues)
+    type: integer
+    default: 1000
+    min: 100
+    max: 10000
+    help: Maximum number of residues processed per ProtT5 batch (reduce if GPU VRAM is limited).
+  - name: out_format
+    label: TMbed Label Format
+    type: enum
+    default: "0"
+    options: ["0", "1", "2", "3"]
+    help: "0 = orientation H/h/B/b/S/. (recommended), 1 = simple H/B/S/., 2 = probabilities, 3 = orientation + probabilities."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        git: ">=2.40"
+        numpy: ">=1.26,<2"
+        matplotlib: ">=3.8"
+        pip: "*"
+      pypi_dependencies:
+        torch: ">=2.1"
+        transformers: ">=4.38,<5"
+        sentencepiece: ">=0.1.99"
+        protobuf: ">=4.25"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/run_tmbed.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--topology-out"
+      - "{outputs.topology_table}"
+      - "--residues-out"
+      - "{outputs.residue_table}"
+      - "--plot-out"
+      - "{outputs.topology_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--compute-device={params.compute_device}"
+      - "--batch-size={params.batch_size}"
+      - "--out-format={params.out_format}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 6.0
+        recommended: 12.0
+      gpu:
+        mode: optional
+        vram_gb: 6.0
+      env_size_mb: 3200
+      db_size_gb: 2.5
+license: Apache-2.0
+upstream_constraints: First run clones github.com/BernhoferM/TMbed, installs it into the isolated env, and downloads ProtT5-XL-U50 (~2.4 GB) plus TMbed CNN weights into ~/.local/share/localbiolab/cache/tmbed/.

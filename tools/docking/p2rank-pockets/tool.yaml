@@ -1,0 +1,79 @@
+schema_version: "1.0"
+id: p2rank-pockets
+name: P2Rank ML Binding Pocket Prediction
+version: "2.5.1"
+category: docking
+description:
+  summary: Predicts ligand-binding sites on 3D protein surfaces using P2Rank's machine-learning random-forest model trained on protein-ligand complexes.
+  when_to_use: Use on experimental or AlphaFold/OpenFold3 protein structures to rank druggable binding pockets and identify pocket-lining residues for AutoDock-GPU docking.
+  citation: "Krivak & Hoksza, J. Cheminform. 2018 (P2Rank)"
+  docs_url: "https://github.com/rdk/p2rank"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Protein Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: pockets_table
+      label: Ranked Binding Pockets (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: p2rank_pockets.tsv
+    - name: residues_table
+      label: Predicted Pocket-Lining Residues (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: p2rank_residues.tsv
+    - name: summary_report
+      label: Pocket Prediction Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: p2rank_summary.json
+parameters:
+  - name: config_profile
+    label: Scoring Configuration Profile
+    type: enum
+    default: "default"
+    options: ["default", "alphafold"]
+    help: Use 'default' for experimental crystal structures (ignores B-factor); use 'alphafold' for predicted structures where B-factor holds pLDDT confidence.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        openjdk: ">=17,<22"
+    command:
+      - "python"
+      - "{tool_dir}/run_p2rank.py"
+      - "--input"
+      - "{inputs.structure}"
+      - "--pockets-out"
+      - "{outputs.pockets_table}"
+      - "--residues-out"
+      - "{outputs.residues_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--config={params.config_profile}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 320
+      db_size_gb: 0.3
+license: MIT
+upstream_constraints: Downloads and caches the official P2Rank 2.5.1 release archive (~263 MB) into ~/.local/share/localbiolab/cache/ on first use.

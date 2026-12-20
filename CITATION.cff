@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "LocalBiolab: A Local-First Modular Desktop Workbench for Reproducible Bioinformatics"
+message: "If you use LocalBiolab in your research, iGEM project, or coursework, please cite this software and the upstream tools invoked by your pipeline."
+type: software
+authors:
+  - given-names: "Victor Emil"
+    family-names: "Kaspersen"
+    email: "vekaspersen@gmail.com"
+repository-code: "https://github.com/vekaspersen-commits/LocalBiolab"
+url: "https://github.com/vekaspersen-commits/LocalBiolab"
+license: GPL-3.0-or-later
+version: "1.1.0"
+date-released: "2026-12-23"
+keywords:
+  - bioinformatics
+  - computational-biology
+  - reproducible-workflows
+  - molecular-dynamics
+  - protein-design
+  - desktop-gui
+  - pixi
+  - rust

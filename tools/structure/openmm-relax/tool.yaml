@@ -1,0 +1,118 @@
+schema_version: "1.0"
+id: openmm-relax
+name: OpenMM Energy Minimization & Relax
+version: "8.6.1"
+category: structure
+description:
+  summary: Relaxes protein structures via physics-based OpenMM energy minimization (and optional short MD equilibration) to relieve steric clashes and optimize geometry.
+  when_to_use: Use after PDBFixer Structure Repair or OpenFold3 structure prediction to resolve bad atomic clashes before docking, affinity scoring, or stability analysis.
+  citation: "Eastman et al., PLOS Comput. Biol. 2017 (OpenMM)"
+  docs_url: "https://openmm.org/"
+ports:
+  inputs:
+    - name: structure
+      label: Input Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: relaxed_pdb
+      label: Energy-Minimized Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: relaxed_structure.pdb
+    - name: energy_log
+      label: Energy Minimization Log (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: openmm_energy_log.tsv
+    - name: summary_report
+      label: Relaxation Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: openmm_summary.json
+parameters:
+  - name: forcefield
+    label: Force Field
+    type: enum
+    default: "amber14-all.xml"
+    options: ["amber14-all.xml", "charmm36.xml"]
+    help: Molecular mechanics force field used to score bonds, angles, electrostatics, and van der Waals clashes.
+  - name: solvent_model
+    label: Solvent Environment
+    type: enum
+    default: "implicit_gbn2"
+    options: ["implicit_gbn2", "vacuum"]
+    help: Implicit GBn2 water approximates aqueous screening cleanly without adding thousands of explicit water molecules; vacuum skips solvation for faster runs.
+  - name: max_iterations
+    label: Max Minimization Iterations
+    type: integer
+    default: 500
+    min: 50
+    max: 10000
+    help: Maximum L-BFGS energy minimization steps (0 would run until convergence; 500-1000 cleanly relieves local steric clashes).
+  - name: md_steps
+    label: Optional MD Equilibration Steps
+    type: integer
+    default: 0
+    min: 0
+    max: 50000
+    help: Number of 2-fs Langevin dynamics steps to run after minimization (0 skips MD and performs pure energy minimization).
+  - name: temperature_k
+    label: MD Temperature (K)
+    type: number
+    default: 300.0
+    min: 50.0
+    max: 500.0
+    help: Target simulation temperature in Kelvin when MD Equilibration Steps > 0.
+  - name: platform
+    label: Compute Platform
+    type: enum
+    default: "CUDA"
+    options: ["CUDA", "OpenCL", "auto", "CPU"]
+    help: "Hardware backend for OpenMM (defaults to CUDA GPU, automatically falling back to OpenCL or multi-threaded CPU if CUDA is unavailable)."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        openmm: ">=8.1"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/relax.py"
+      - "--input"
+      - "{inputs.structure}"
+      - "--pdb-out"
+      - "{outputs.relaxed_pdb}"
+      - "--table-out"
+      - "{outputs.energy_log}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--forcefield={params.forcefield}"
+      - "--solvent={params.solvent_model}"
+      - "--max-iterations={params.max_iterations}"
+      - "--md-steps={params.md_steps}"
+      - "--temperature={params.temperature_k}"
+      - "--platform={params.platform}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: optional
+        vram_gb: 2.0
+      env_size_mb: 420
+      db_size_gb: 0
+license: MIT AND LGPL-3.0-or-later

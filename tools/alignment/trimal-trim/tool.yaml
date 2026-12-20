@@ -1,0 +1,81 @@
+schema_version: "1.0"
+id: trimal-trim
+name: trimAl Sequence Trimmer
+version: "1.6.0"
+category: alignment
+description:
+  summary: Trims poorly aligned or gappy columns from a multiple sequence alignment, or anchors columns strictly to a chosen reference protein.
+  when_to_use: Use after MAFFT either to remove noisy gap-heavy columns (-automated1) or to map every homolog onto your target protein's exact residue numbering for DCA and entropy analysis.
+  citation: "Capella-Gutierrez et al., Bioinformatics 2009"
+  docs_url: "https://vicfero.github.io/trimal/"
+ports:
+  inputs:
+    - name: alignment
+      label: Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+    - name: reference_sequence
+      label: Reference Protein (Optional FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: false
+  outputs:
+    - name: trimmed_alignment
+      label: Trimmed Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+      filename: trimmed.fasta
+parameters:
+  - name: mode
+    label: Trimming Preset
+    type: enum
+    default: "-automated1"
+    options: ["-automated1", "-gappyout", "-strict", "-strictplus"]
+    help: "Used when Reference Trimming is off. -automated1 selects a heuristic automatically; -gappyout removes only gap-heavy columns; -strict keeps only well-conserved blocks."
+  - name: trim_to_reference
+    label: Trim to Reference Protein
+    type: boolean
+    default: false
+    help: "Keep only alignment columns where the reference protein has a residue (not a gap), preserving exact reference residue positions for downstream DCA and Shannon entropy."
+  - name: reference_id
+    label: Reference Sequence ID (Optional)
+    type: string
+    default: ""
+    help: "Substring of the reference protein ID inside the alignment when no Reference Protein port is wired. Leave blank to use the first sequence."
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        trimal: "1.5.0.*"
+    command:
+      - "python"
+      - "{tool_dir}/trim.py"
+      - "--in"
+      - "{inputs.alignment}"
+      - "--out"
+      - "{outputs.trimmed_alignment}"
+      - "--mode={params.mode}"
+      - "--trim-to-reference"
+      - "{params.trim_to_reference}"
+      - "--reference-id={params.reference_id}"
+      - "--reference-file"
+      - "{inputs.reference_sequence}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 85
+      db_size_gb: 0
+license: GPL-3.0-or-later

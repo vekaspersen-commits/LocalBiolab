@@ -1,0 +1,115 @@
+schema_version: "1.0"
+id: variant-effect-annotate
+name: Variant-to-Protein Effect Annotator (BCFtools csq)
+version: "1.1.0"
+category: genomics-ngs
+description:
+  summary: Translates DNA variants from a VCF file into protein coding impacts (synonymous, missense, nonsense, frameshift, or in-frame indel) using BCFtools csq (splice- and haplotype-aware) and outputs the mutated DNA and protein FASTA sequences.
+  when_to_use: Use right after BCFtools Variant Calling (or with any DNA reference + VCF) to annotate variant consequences via bcftools csq and emit mutated proteins for OpenFold3, US-align, or ThermoMPNN.
+  citation: "Danecek & McCarthy, Bioinformatics 2017 (BCFtools csq); Danecek et al., GigaScience 2021"
+  docs_url: "https://samtools.github.io/bcftools/bcftools.html#csq"
+ports:
+  inputs:
+    - name: reference_dna
+      label: Reference DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: variants_vcf
+      label: Called Variants (VCF)
+      type: variants.vcf
+      cardinality: single
+      required: true
+    - name: genbank_annotation
+      label: Optional GenBank Annotation (.gbk)
+      type: sequence.genbank
+      cardinality: single
+      required: false
+  outputs:
+    - name: effects_table
+      label: Protein Coding Variant Effects (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: variant_effects.tsv
+    - name: mutated_dna
+      label: Mutated DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: mutated_sequence.fasta
+    - name: mutated_protein
+      label: Mutated Translated Protein (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: mutated_protein.fasta
+    - name: summary_report
+      label: Variant Annotation Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: variant_effects_summary.json
+parameters:
+  - name: cds_start
+    label: Coding Region Start (1-based, 0 = Auto)
+    type: integer
+    default: 0
+    min: 0
+    max: 10000000
+    help: 1-based start coordinate of the coding sequence (leave 0 to read from GenBank annotation or auto-detect the longest ORF).
+  - name: cds_end
+    label: Coding Region End (1-based, 0 = Auto)
+    type: integer
+    default: 0
+    min: 0
+    max: 10000000
+    help: 1-based inclusive end coordinate of the coding sequence (leave 0 for auto-detection).
+  - name: genetic_code
+    label: Genetic Code Table
+    type: enum
+    default: "standard"
+    options: ["standard", "bacterial"]
+    help: Standard eukaryotic/universal code (Table 1) or Bacterial/Plastid code (Table 11).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        bcftools: ">=1.20"
+        biopython: ">=1.84"
+    command:
+      - "python"
+      - "{tool_dir}/annotate.py"
+      - "--reference"
+      - "{inputs.reference_dna}"
+      - "--vcf"
+      - "{inputs.variants_vcf}"
+      - "--genbank={inputs.genbank_annotation}"
+      - "--table-out"
+      - "{outputs.effects_table}"
+      - "--dna-out"
+      - "{outputs.mutated_dna}"
+      - "--protein-out"
+      - "{outputs.mutated_protein}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--cds-start={params.cds_start}"
+      - "--cds-end={params.cds_end}"
+      - "--genetic-code={params.genetic_code}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 165
+      db_size_gb: 0
+license: "MIT OR GPL-3.0-or-later"

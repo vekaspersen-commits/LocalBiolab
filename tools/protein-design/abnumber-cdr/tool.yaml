@@ -1,0 +1,78 @@
+schema_version: "1.0"
+id: abnumber-cdr
+name: AbNumber Antibody CDR Annotation
+version: "0.4.4"
+category: protein-design
+description:
+  summary: Annotates antibody and nanobody variable chains, germline V/J genes, framework regions (FR1-4), and CDR1/CDR2/CDR3 loops using AbNumber and ANARCI.
+  when_to_use: Use after RFantibody, ProteinMPNN, or AntiFold to identify exact CDR1/CDR2/CDR3 sequences and IMGT/Chothia/Kabat numbering before synthesis or liability screening.
+  citation: "Prihoda et al., mAbs 2022 (AbNumber); Dunbar & Deane, Bioinformatics 2016 (ANARCI)"
+  docs_url: "https://abnumber.readthedocs.io/"
+ports:
+  inputs:
+    - name: sequences
+      label: Antibody / Nanobody Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: cdr_table
+      label: Annotated CDR & Framework Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: antibody_cdrs.tsv
+    - name: summary_report
+      label: CDR Annotation Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: abnumber_summary.json
+parameters:
+  - name: scheme
+    label: Numbering Scheme
+    type: enum
+    default: "imgt"
+    options: ["imgt", "chothia", "kabat", "aho"]
+    help: Standard antibody numbering scheme (IMGT is recommended for universal human/nanobody comparison).
+  - name: cdr_definition
+    label: CDR Boundary Definition
+    type: enum
+    default: "imgt"
+    options: ["imgt", "chothia", "kabat", "north"]
+    help: Convention used to slice CDR1, CDR2, and CDR3 loop boundaries.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        abnumber: ">=0.4"
+        biopython: ">=1.84"
+        hmmer: ">=3.3"
+    command:
+      - "python"
+      - "{tool_dir}/annotate_cdr.py"
+      - "--input"
+      - "{inputs.sequences}"
+      - "--table-out"
+      - "{outputs.cdr_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--scheme={params.scheme}"
+      - "--cdr-def={params.cdr_definition}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: MIT

@@ -1,0 +1,128 @@
+schema_version: "1.0"
+id: rna-duplex-hybrid
+name: RNA Duplex & siRNA/ASO Designer (IntaRNA)
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Scans target transcripts to design ranked siRNA or antisense oligonucleotide (ASO) knockdown candidates using IntaRNA RNA-RNA interaction thermodynamics (hybridization + target accessibility), GC bounds, and 5'-antisense asymmetry scoring.
+  when_to_use: Use after designing or loading an mRNA/transcript sequence to select accessible target sites and score RNA-RNA hybridization duplexes for siRNA or ASO experiments using IntaRNA.
+  citation: "Mann et al., Nucleic Acids Research 2017 (IntaRNA 2.0); Reynolds et al., Nat. Biotechnol. 2004"
+  docs_url: "https://github.com/BackofenLab/IntaRNA"
+ports:
+  inputs:
+    - name: target_rna
+      label: Target mRNA or cDNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: candidates_table
+      label: Ranked Oligo Candidates (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: rna_oligo_candidates.tsv
+    - name: top_oligos
+      label: Top Antisense Oligos (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+      filename: top_oligos.fasta
+    - name: accessibility_plot
+      label: Target Accessibility & Duplex Energy Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: rna_accessibility_profile.png
+    - name: summary_report
+      label: Oligo Design Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: rna_duplex_summary.json
+parameters:
+  - name: oligo_type
+    label: Oligo Modality
+    type: enum
+    default: "sirna_21nt"
+    options: ["sirna_21nt", "aso_18nt", "custom"]
+    help: "sirna_21nt: 21-mer RNA duplex with 5'-AS A/U asymmetry scoring; aso_18nt: 18-mer gapmer/ASO; custom: use oligo_length."
+  - name: oligo_length
+    label: Custom Oligo Length (nt)
+    type: integer
+    default: 21
+    min: 15
+    max: 30
+    help: Antisense oligo length used when oligo_type is set to 'custom'.
+  - name: min_gc_pct
+    label: Minimum GC (%)
+    type: number
+    default: 30.0
+    min: 10.0
+    max: 70.0
+    help: Lower GC% threshold for balanced duplex hybridization.
+  - name: max_gc_pct
+    label: Maximum GC (%)
+    type: number
+    default: 55.0
+    min: 30.0
+    max: 90.0
+    help: Upper GC% threshold to avoid sticky off-target binding and secondary structure.
+  - name: top_n
+    label: Top Candidates to Export
+    type: integer
+    default: 25
+    min: 5
+    max: 100
+    help: Number of highest-scoring target windows written to FASTA and TSV outputs.
+  - name: temperature_c
+    label: Hybridization Temperature (C)
+    type: number
+    default: 37.0
+    min: 20.0
+    max: 65.0
+    help: Temperature in Celsius for ViennaRNA duplex and target-window folding calculations.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        intarna: ">=3.3"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/design_duplex.py"
+      - "--input"
+      - "{inputs.target_rna}"
+      - "--table-out"
+      - "{outputs.candidates_table}"
+      - "--fasta-out"
+      - "{outputs.top_oligos}"
+      - "--plot-out"
+      - "{outputs.accessibility_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--oligo-type={params.oligo_type}"
+      - "--oligo-len={params.oligo_length}"
+      - "--min-gc={params.min_gc_pct}"
+      - "--max-gc={params.max_gc_pct}"
+      - "--top-n={params.top_n}"
+      - "--temp={params.temperature_c}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: MIT
+upstream_constraints: "IntaRNA is licensed under MIT and transitively installs ViennaRNA energy parameter libraries inside the isolated Pixi environment (ViennaRNA-License: free for research/educational/commercial use, no fee redistribution)."

@@ -1,0 +1,96 @@
+schema_version: "1.0"
+id: iqtree-phylo
+name: IQ-TREE 2 Phylogenetic Tree
+version: "2.3.0"
+category: analysis
+description:
+  summary: Reconstructs a maximum-likelihood phylogenetic tree with automatic substitution model selection (ModelFinder) and ultrafast bootstrap branch support.
+  when_to_use: Use after MAFFT, MUSCLE, or trimAl to infer evolutionary relationships, branch lengths, and clade confidence across homologs.
+  citation: "Minh et al., Mol. Biol. Evol. 2020 (IQ-TREE 2)"
+  docs_url: "http://www.iqtree.org/doc/"
+ports:
+  inputs:
+    - name: alignment
+      label: Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: tree_summary
+      label: Tree & Model Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: iqtree_summary.json
+    - name: branch_table
+      label: Tree Branch Lengths & Support (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: tree_branches.tsv
+    - name: tree_plot
+      label: Phylogenetic Tree Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: phylogenetic_tree.png
+parameters:
+  - name: model
+    label: Substitution Model (-m)
+    type: enum
+    default: "MFP"
+    options: ["MFP", "LG+G4", "WAG+G4", "JTT+G4", "Q.pfam+G4"]
+    help: "MFP runs ModelFinder Plus to select the best evolutionary substitution model by BIC automatically; or pick a fixed protein matrix."
+  - name: bootstrap
+    label: Ultrafast Bootstrap Replicates (-B)
+    type: integer
+    default: 1000
+    min: 0
+    max: 5000
+    help: "Number of UFBoot2 replicates for branch support (min 1000 when enabled; set 0 to skip bootstrapping for quick exploratory trees)."
+  - name: alrt
+    label: SH-aLRT Branch Test (-alrt)
+    type: integer
+    default: 1000
+    min: 0
+    max: 5000
+    help: "SH-like approximate likelihood ratio test replicates alongside UFBoot2 (1000 is standard; 0 disables)."
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        iqtree: ">=2.2"
+        biopython: ">=1.84"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/phylo.py"
+      - "--alignment"
+      - "{inputs.alignment}"
+      - "--summary-out"
+      - "{outputs.tree_summary}"
+      - "--table-out"
+      - "{outputs.branch_table}"
+      - "--plot-out"
+      - "{outputs.tree_plot}"
+      - "--model={params.model}"
+      - "--bootstrap={params.bootstrap}"
+      - "--alrt={params.alrt}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: GPL-2.0-or-later

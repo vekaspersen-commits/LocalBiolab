@@ -1,0 +1,155 @@
+schema_version: "1.0"
+id: ligandmpnn
+name: LigandMPNN Pocket & Enzyme Design
+version: "1.0.0"
+category: protein-design
+description:
+  summary: Redesigns enzyme binding-pocket amino acids and repacks sidechains directly around a bound substrate, ligand, cofactor, or metal ion using LigandMPNN.
+  when_to_use: Use after AutoDock-GPU Docking, RFdiffusion All-Atom, or RCSB PDB Fetch when you want to engineer active-site mutations for substrate specificity (such as formaldehyde vs. methanol/acetaldehyde) while locking the rest of the enzyme scaffold.
+  citation: "Dauparas et al., Nature Methods 2025 (LigandMPNN)"
+  docs_url: "https://github.com/dauparas/LigandMPNN"
+ports:
+  inputs:
+    - name: structure
+      label: Enzyme-Ligand Complex (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+    - name: pocket_residues
+      label: Optional Pocket Residues Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: false
+  outputs:
+    - name: designed_sequences
+      label: Designed Enzyme Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: ligandmpnn_designs.fasta
+    - name: designed_complex
+      label: Best Redesigned Complex (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: ligandmpnn_best_design.pdb
+    - name: design_scores
+      label: Pocket Design Scores (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: ligandmpnn_scores.tsv
+    - name: summary_report
+      label: Pocket Design Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: ligandmpnn_summary.json
+parameters:
+  - name: design_scope
+    label: Residues to Redesign
+    type: enum
+    default: "auto_ligand_pocket"
+    options: ["auto_ligand_pocket", "full_protein", "explicit_residues"]
+    help: "auto_ligand_pocket selects residues within Pocket Radius around the bound ligand (or wired Pocket Residues TSV); full_protein redesigns the whole chain; explicit_residues uses the Explicit Residues list."
+  - name: pocket_radius_angstrom
+    label: Pocket Radius Around Ligand (A)
+    type: number
+    default: 6.0
+    min: 3.0
+    max: 15.0
+    help: Heavy-atom distance cutoff in Angstroms around bound HETATM ligand/cofactor atoms when auto_ligand_pocket is active (6.0 A captures first-shell binding contacts).
+  - name: locked_residues
+    label: Catalytic / Fixed Residues (Optional)
+    type: string
+    default: ""
+    help: Space- or comma-separated Chain+Number IDs to keep immutable even inside the pocket (e.g. 'A45 A112' for catalytic triad/zinc ligands).
+  - name: explicit_residues
+    label: Explicit Residues to Redesign
+    type: string
+    default: ""
+    help: Space- or comma-separated Chain+Number IDs (e.g. 'A48 A52 A89') used when Residues to Redesign is set to 'explicit_residues'.
+  - name: num_designs
+    label: Number of Designs
+    type: integer
+    default: 8
+    min: 1
+    max: 64
+    help: Number of independent sequence designs sampled around the ligand.
+  - name: sampling_temp
+    label: Sampling Temperature
+    type: number
+    default: 0.1
+    min: 0.01
+    max: 1.0
+    help: Softmax temperature (0.1 produces conservative high-confidence pocket mutations; 0.2-0.3 increases sequence diversity).
+  - name: pack_side_chains
+    label: Repack Pocket Sidechains (3D PDB)
+    type: boolean
+    default: true
+    help: Build full-atom 3D sidechain coordinates with ligand context for the designed sequences so you can inspect the mutated pocket in 3D or feed it into MD/docking.
+  - name: seed
+    label: Random Seed
+    type: integer
+    default: 42
+    min: 0
+    max: 999999
+    help: Fixed RNG seed for reproducible pocket sampling.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        git: ">=2.40"
+        numpy: "1.23.*"
+        scipy: ">=1.10,<1.13"
+        biopython: ">=1.79,<1.84"
+        networkx: ">=3.0"
+        pyyaml: ">=6.0"
+      pypi_dependencies:
+        torch: ">=2.1"
+        prody: ">=2.4"
+        ml-collections: ">=0.1.1"
+        dm-tree: ">=0.1.8"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/design_pocket.py"
+      - "--pdb"
+      - "{inputs.structure}"
+      - "--pocket-tsv={inputs.pocket_residues}"
+      - "--fasta-out"
+      - "{outputs.designed_sequences}"
+      - "--pdb-out"
+      - "{outputs.designed_complex}"
+      - "--table-out"
+      - "{outputs.design_scores}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--design-scope={params.design_scope}"
+      - "--pocket-radius={params.pocket_radius_angstrom}"
+      - "--locked={params.locked_residues}"
+      - "--explicit={params.explicit_residues}"
+      - "--num-designs={params.num_designs}"
+      - "--temp={params.sampling_temp}"
+      - "--pack-sc={params.pack_side_chains}"
+      - "--seed={params.seed}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 2.0
+        recommended: 8.0
+      gpu:
+        mode: optional
+        vram_gb: 4.0
+      env_size_mb: 2400
+      db_size_gb: 0.1
+license: MIT
+upstream_constraints: Clones dauparas/LigandMPNN and downloads MIT checkpoints (~100 MB) into ~/.local/share/localbiolab/cache/ on first run.

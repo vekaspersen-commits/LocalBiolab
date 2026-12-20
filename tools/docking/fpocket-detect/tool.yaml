@@ -1,0 +1,94 @@
+schema_version: "1.0"
+id: fpocket-detect
+name: fpocket Binding Pocket Detection
+version: "4.2.0"
+category: docking
+description:
+  summary: Detects and ranks candidate ligand-binding cavities and druggability scores on 3D protein structures using Voronoi alpha-sphere tessellation (fpocket).
+  when_to_use: Use after fetching a PDB/mmCIF or predicting a structure to locate druggable binding pockets and obtain pocket center coordinates for AutoDock-GPU docking.
+  citation: "Le Guilloux et al., BMC Bioinformatics 2009 (fpocket)"
+  docs_url: "https://github.com/Discngine/fpocket"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Protein Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: pockets_table
+      label: Ranked Binding Pockets & Coordinates (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: fpocket_pockets.tsv
+    - name: pockets_pdb
+      label: Structure with Pocket Alpha-Spheres (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: pockets_annotated.pdb
+    - name: summary_report
+      label: Pocket Detection Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: fpocket_summary.json
+parameters:
+  - name: min_alpha_spheres
+    label: Min Alpha Spheres per Pocket (-i)
+    type: integer
+    default: 35
+    min: 10
+    max: 200
+    help: Minimum number of alpha spheres required to report a cavity (35 filters out tiny surface noise; lower to 15-25 to see smaller clefts).
+  - name: min_sphere_radius
+    label: Min Alpha Sphere Radius in A (-m)
+    type: number
+    default: 3.0
+    min: 1.5
+    max: 6.0
+    help: Minimum alpha-sphere radius in Angstroms (default 3.0 A probes heavy-atom tight cavities).
+  - name: max_sphere_radius
+    label: Max Alpha Sphere Radius in A (-M)
+    type: number
+    default: 6.0
+    min: 3.0
+    max: 12.0
+    help: Maximum alpha-sphere radius in Angstroms (default 6.0 A avoids overly exposed shallow valleys).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        fpocket: ">=4.0"
+    command:
+      - "python"
+      - "{tool_dir}/detect.py"
+      - "--structure"
+      - "{inputs.structure}"
+      - "--table-out"
+      - "{outputs.pockets_table}"
+      - "--pdb-out"
+      - "{outputs.pockets_pdb}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--min-asph={params.min_alpha_spheres}"
+      - "--min-rad={params.min_sphere_radius}"
+      - "--max-rad={params.max_sphere_radius}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 120
+      db_size_gb: 0
+license: MIT

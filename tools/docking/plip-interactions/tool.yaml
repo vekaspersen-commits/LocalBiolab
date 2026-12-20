@@ -1,0 +1,75 @@
+schema_version: "1.0"
+id: plip-interactions
+name: PLIP Protein-Ligand Interactions
+version: "3.0.1"
+category: docking
+description:
+  summary: Profiles non-covalent interactions (hydrogen bonds, hydrophobic contacts, salt bridges, pi-stacking, pi-cation, halogen bonds, and metal complexes) in protein-ligand complexes using PLIP.
+  when_to_use: Use on an experimental co-crystal complex or a docked receptor+ligand PDB to identify which binding-site residues form key hydrogen bonds, salt bridges, or aromatic contacts.
+  citation: "Adasme et al., Nucleic Acids Res. 2021 (PLIP)"
+  docs_url: "https://plip-tool.biotec.tu-dresden.de/"
+ports:
+  inputs:
+    - name: complex_structure
+      label: Input Protein-Ligand Complex (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: interactions_table
+      label: Non-Covalent Interactions Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: plip_interactions.tsv
+    - name: summary_report
+      label: Interaction Profile Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: plip_summary.json
+parameters:
+  - name: keep_mod
+    label: Include Modified Residues as Ligands (--keepmod)
+    type: boolean
+    default: false
+    help: Treat modified polymer residues (e.g., phosphorylated residues or covalent adducts) as potential ligands instead of ignoring them.
+  - name: dnareceptor
+    label: Nucleic Acid Receptor Mode (--dnareceptor)
+    type: boolean
+    default: false
+    help: Enable when the macromolecular receptor binding the small molecule is DNA or RNA instead of a protein.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: ">=3.10,<3.13"
+        plip: ">=2.3"
+    command:
+      - "python"
+      - "{tool_dir}/run_plip.py"
+      - "--input"
+      - "{inputs.complex_structure}"
+      - "--table-out"
+      - "{outputs.interactions_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--keep-mod={params.keep_mod}"
+      - "--dnareceptor={params.dnareceptor}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: true
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 350
+      db_size_gb: 0
+license: GPL-2.0-only

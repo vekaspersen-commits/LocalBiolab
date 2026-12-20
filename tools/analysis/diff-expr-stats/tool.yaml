@@ -1,0 +1,119 @@
+schema_version: "1.0"
+id: diff-expr-stats
+name: Differential Expression & Fold-Change Stats
+version: "1.0.0"
+category: analysis
+description:
+  summary: Computes log2 fold-changes, p-values, Benjamini-Hochberg FDR adjusted p-values (padj), and normalized counts from RNA-seq, proteomics, or screening replicate tables.
+  when_to_use: Use on raw RNA-seq count matrices (PyDESeq2) or continuous proteomics/assay intensity tables (Welch t-test + FDR) to prepare clean statistics for Volcano Plot and Pathway Enrichment.
+  citation: "Muzellec et al., Bioinformatics 2023 (PyDESeq2); Benjamini & Hochberg 1995"
+  docs_url: "https://pydeseq2.readthedocs.io/"
+ports:
+  inputs:
+    - name: counts_table
+      label: Replicate Counts / Intensity Matrix (TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: de_results
+      label: Differential Expression Results (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: de_results.tsv
+    - name: normalized_counts
+      label: Normalized Expression Matrix (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: normalized_counts.tsv
+    - name: summary_report
+      label: Differential Analysis Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: de_summary.json
+parameters:
+  - name: method
+    label: Statistical Method
+    type: enum
+    default: "welch_ttest_log2"
+    options: ["welch_ttest_log2", "pydeseq2"]
+    help: "welch_ttest_log2 works on both counts and continuous proteomics/screening intensities; pydeseq2 runs full negative-binomial DESeq2 GLM on integer RNA-seq counts."
+  - name: control_columns
+    label: Control Replicate Columns (Blank = Auto)
+    type: string
+    default: ""
+    help: "Comma-separated column names for control samples (e.g. 'ctrl_1,ctrl_2,ctrl_3'); leave blank to auto-detect ctrl/control/wt columns or use the first half."
+  - name: treated_columns
+    label: Treated Replicate Columns (Blank = Auto)
+    type: string
+    default: ""
+    help: "Comma-separated column names for treated samples (e.g. 'treat_1,treat_2,treat_3'); leave blank to use all remaining numeric columns."
+  - name: pseudocount
+    label: Log2 Pseudocount
+    type: number
+    default: 1.0
+    min: 0.001
+    max: 100.0
+    help: Offset added before log2(x + pseudocount) in Welch t-test mode to stabilize near-zero counts.
+  - name: fdr_cutoff
+    label: Significance FDR Cutoff (padj)
+    type: number
+    default: 0.05
+    min: 0.0001
+    max: 0.5
+    help: Adjusted p-value threshold used to count significant hits in the summary report.
+  - name: lfc_cutoff
+    label: Fold-Change Cutoff (|log2FC|)
+    type: number
+    default: 1.0
+    min: 0.0
+    max: 10.0
+    help: Absolute log2 fold-change threshold (1.0 = 2-fold change) used to count up/down-regulated hits.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pandas: ">=2.1"
+        numpy: ">=1.26"
+        scipy: ">=1.11"
+        pip: "*"
+      pypi_dependencies:
+        pydeseq2: ">=0.4"
+    command:
+      - "python"
+      - "{tool_dir}/run_de.py"
+      - "--input"
+      - "{inputs.counts_table}"
+      - "--de-out"
+      - "{outputs.de_results}"
+      - "--norm-out"
+      - "{outputs.normalized_counts}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--method={params.method}"
+      - "--ctrl-cols={params.control_columns}"
+      - "--treat-cols={params.treated_columns}"
+      - "--pseudocount={params.pseudocount}"
+      - "--fdr-cutoff={params.fdr_cutoff}"
+      - "--lfc-cutoff={params.lfc_cutoff}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 340
+      db_size_gb: 0
+license: MIT

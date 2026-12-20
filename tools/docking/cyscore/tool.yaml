@@ -1,0 +1,116 @@
+schema_version: "1.0"
+id: cyscore
+name: Cyscore Binding Affinity
+version: "2.0.3"
+category: docking
+description:
+  summary: Predicts protein-ligand binding affinity using Cao Lab's Cyscore curvature-dependent hydrophobic surface area, van der Waals, H-bond, and ligand entropy scoring model.
+  when_to_use: Use on an already-docked complex (from AutoDock-GPU Docking) or a co-crystallized PDB/mmCIF structure. Raw SMILES molecules sit at the origin (0,0,0) and must be docked into the protein pocket first before scoring.
+  citation: "Cao & Li, Bioinformatics 30(12):1674-1680, 2014 (Cyscore v2.0.3)"
+  docs_url: "http://clab.labshare.cn/software/cyscore.html"
+ports:
+  inputs:
+    - name: complex_or_receptor
+      label: Protein Complex(es) or Receptor (.pdb / .cif / .pdbqt)
+      type: structure.any
+      cardinality: multi
+      required: true
+    - name: ligand_structure
+      label: Separate Ligand or Multi-Pose Poses (Optional .pdbqt / .mol2 / .sdf)
+      type: ligand.any
+      cardinality: multi
+      required: false
+  outputs:
+    - name: affinity_table
+      label: Cyscore Energy Breakdown (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: cyscore_affinity.tsv
+    - name: affinity_summary
+      label: Cyscore Binding Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: cyscore_summary.json
+    - name: curvature_surface
+      label: Curvature Surface Grid (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: false
+      filename: curvature_surface.pdb
+parameters:
+  - name: ligand_resname
+    label: Ligand Residue Name (Optional)
+    type: string
+    default: ""
+    help: Residue name (e.g. LIG or HEM) to extract from a protein-ligand complex when no Separate Ligand input is wired. Leave blank to pick the largest non-water ligand.
+  - name: add_hydrogens
+    label: Add Missing Hydrogens (Required by Cyscore)
+    type: boolean
+    default: true
+    help: Automatically hydrogenate protein (Cyscore AddH + OpenBabel fallback) and ligand at the target pH before scoring.
+  - name: ph
+    label: Ligand Protonation pH
+    type: number
+    default: 7.4
+    min: 1.0
+    max: 14.0
+    help: Target pH used by OpenBabel when generating the hydrogen-complete ligand MOL2 input.
+  - name: generate_surface
+    label: Export Curvature Surface Grid
+    type: boolean
+    default: false
+    help: Run Cyscore's CurvatureSurface binary on the receptor to output curvature_surface.pdb (colored by B-factor in the 3D viewer).
+  - name: max_poses
+    label: Max Ligand Poses to Score (0 = All)
+    type: integer
+    default: 0
+    min: 0
+    max: 50
+    help: Maximum number of poses to score and rank when given a multi-MODEL docking file (0 scores all exported poses automatically).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        openbabel: ">=3.1"
+    command:
+      - "python"
+      - "{tool_dir}/score.py"
+      - "--complex"
+      - "{inputs.complex_or_receptor}"
+      - "--ligand"
+      - "{inputs.ligand_structure}"
+      - "--ligand-resname={params.ligand_resname}"
+      - "--add-hydrogens"
+      - "{params.add_hydrogens}"
+      - "--ph"
+      - "{params.ph}"
+      - "--generate-surface"
+      - "{params.generate_surface}"
+      - "--max-poses"
+      - "{params.max_poses}"
+      - "--table-out"
+      - "{outputs.affinity_table}"
+      - "--summary-out"
+      - "{outputs.affinity_summary}"
+      - "--surface-out"
+      - "{outputs.curvature_surface}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: Non-Commercial Academic (Cao Lab)
+upstream_constraints: Free for non-commercial academic use; automatically fetches official CyscorePackage.tar.xz (v2.0.3) from clab.labshare.cn into the isolated tool environment on first run.

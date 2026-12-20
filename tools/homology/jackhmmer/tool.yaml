@@ -1,0 +1,233 @@
+schema_version: "1.0"
+id: jackhmmer
+name: jackhmmer Homology Search
+version: "3.4"
+category: homology
+description:
+  summary: Iteratively searches protein databases to find distant evolutionary homologs of a query sequence.
+  when_to_use: Use when BLAST misses remote homologs or you want a family of related proteins ready for multiple sequence alignment.
+  citation: "Potter et al., Nucleic Acids Research 2018 (HMMER web server)"
+  docs_url: "https://www.ebi.ac.uk/Tools/hmmer/api/v1/docs"
+ports:
+  inputs:
+    - name: query
+      label: Query Protein Sequence (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: hits_fasta
+      label: Matched Homolog Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: hits.fasta
+    - name: alignment
+      label: Iterative Alignment (Stockholm)
+      type: alignment.stockholm
+      cardinality: multi
+      required: true
+      filename: alignment.sto
+    - name: hits_table
+      label: Homology Hit Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: hits.tsv
+parameters:
+  - name: database
+    label: Target Protein Database
+    type: enum
+    default: "uniprot"
+    options: ["swissprot", "uniprot", "refprot", "pdb", "rp75"]
+    help: Reference database to search in Online mode (avoids downloading ~300 GB locally).
+  - name: cutoff_mode
+    label: Cut-off Type
+    type: enum
+    default: "evalue"
+    options: ["evalue", "bitscore"]
+    help: Threshold system for deciding which matches count as significant hits (E-value or Bit Score).
+  - name: evalue
+    label: Reporting Sequence E-value (E)
+    type: number
+    default: 0.001
+    min: 0.0
+    max: 100.0
+    help: Maximum sequence E-value to report a hit in E-value cut-off mode. Smaller values (e.g. 1e-5) are stricter.
+  - name: dom_evalue
+    label: Reporting Hit E-value (domE)
+    type: number
+    default: 1.0
+    min: 0.0
+    max: 100.0
+    help: Maximum individual domain/hit conditional E-value to report in E-value mode.
+  - name: inc_evalue
+    label: Inclusion Sequence E-value (incE)
+    type: number
+    default: 0.001
+    min: 0.0
+    max: 100.0
+    help: Threshold used to include sequences in the profile for the next jackhmmer iteration.
+  - name: inc_dom_evalue
+    label: Inclusion Hit E-value (incdomE)
+    type: number
+    default: 0.03
+    min: 0.0
+    max: 100.0
+    help: Individual hit E-value threshold required to include a domain in the next iteration profile.
+  - name: bitscore_t
+    label: Reporting Sequence Bit Score (T)
+    type: number
+    default: 7.0
+    min: 0.0
+    max: 1000.0
+    help: Minimum sequence bit score to report a hit when Cut-off Type is set to bitscore.
+  - name: bitscore_dom_t
+    label: Reporting Hit Bit Score (domT)
+    type: number
+    default: 5.0
+    min: 0.0
+    max: 1000.0
+    help: Minimum domain bit score to report a hit when Cut-off Type is set to bitscore.
+  - name: bitscore_inc_t
+    label: Inclusion Sequence Bit Score (incT)
+    type: number
+    default: 25.0
+    min: 0.0
+    max: 1000.0
+    help: Minimum sequence bit score to include a sequence in the next iteration (bitscore mode).
+  - name: bitscore_inc_dom_t
+    label: Inclusion Hit Bit Score (incdomT)
+    type: number
+    default: 22.0
+    min: 0.0
+    max: 1000.0
+    help: Minimum domain bit score to include a hit in the next iteration (bitscore mode).
+  - name: gap_open
+    label: Gap Open Penalty (popen)
+    type: number
+    default: 0.02
+    min: 0.0
+    max: 0.499
+    help: Gap-opening probability penalty (0 to <0.5). Lower values penalize opening new insertion/deletion gaps more strongly.
+  - name: gap_extend
+    label: Gap Extend Penalty (pextend)
+    type: number
+    default: 0.4
+    min: 0.0
+    max: 0.999
+    help: Gap-extension probability penalty (0 to <1.0). Controls how heavily longer gaps are penalized.
+  - name: scoring_matrix
+    label: Scoring Matrix (mx)
+    type: enum
+    default: "BLOSUM62"
+    options: ["BLOSUM62", "BLOSUM45", "BLOSUM90", "PAM30", "PAM70"]
+    help: Amino-acid substitution matrix used to score sequence matches during the first iteration.
+  - name: iterations
+    label: Maximum Iterations
+    type: integer
+    default: 3
+    min: 1
+    max: 5
+    help: Number of iterative profile-building rounds (1 behaves like phmmer; 3-5 finds remote homologs).
+  - name: local_db_path
+    label: Local Database FASTA Path (Local mode only)
+    type: string
+    default: ""
+    help: Path to a local protein FASTA database when running in Local mode.
+  - name: poll_interval_s
+    label: Online Poll Interval (seconds)
+    type: integer
+    default: 5
+    min: 1
+    max: 60
+    help: Seconds to wait between status checks while EMBL-EBI processes the job.
+  - name: timeout_s
+    label: Online Timeout (seconds)
+    type: integer
+    default: 1200
+    min: 30
+    max: 14800
+    help: Maximum seconds to wait for the online search to finish (increase if EMBL-EBI's queue is busy).
+backends:
+  online:
+    provider: EMBL-EBI HMMER API (v1)
+    adapter: adapter.py
+    network_required: true
+    limits: Max 5 iterations per web job; subject to EMBL-EBI API queue and rate limits.
+    privacy_note: Uploads the query protein sequence to EMBL-EBI servers (www.ebi.ac.uk).
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        hmmer: "3.4.*"
+    command:
+      - "python"
+      - "{tool_dir}/run_local.py"
+      - "--cpu"
+      - "{resources.cpu_cores}"
+      - "--query"
+      - "{inputs.query}"
+      - "--db={params.local_db_path}"
+      - "--cutoff-mode"
+      - "{params.cutoff_mode}"
+      - "--iterations"
+      - "{params.iterations}"
+      - "--evalue"
+      - "{params.evalue}"
+      - "--dom-evalue"
+      - "{params.dom_evalue}"
+      - "--inc-evalue"
+      - "{params.inc_evalue}"
+      - "--inc-dom-evalue"
+      - "{params.inc_dom_evalue}"
+      - "--bitscore-t"
+      - "{params.bitscore_t}"
+      - "--bitscore-dom-t"
+      - "{params.bitscore_dom_t}"
+      - "--bitscore-inc-t"
+      - "{params.bitscore_inc_t}"
+      - "--bitscore-inc-dom-t"
+      - "{params.bitscore_inc_dom_t}"
+      - "--gap-open"
+      - "{params.gap_open}"
+      - "--gap-extend"
+      - "{params.gap_extend}"
+      - "--scoring-matrix"
+      - "{params.scoring_matrix}"
+      - "--fasta-out"
+      - "{outputs.hits_fasta}"
+      - "--alignment-out"
+      - "{outputs.alignment}"
+      - "--table-out"
+      - "{outputs.hits_table}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 8.0
+        recommended: 16.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 85
+      db_size_gb: 300
+license: BSD-3-Clause
+upstream_constraints: Online mode uses public EMBL-EBI HMMER endpoints; Local mode requires a user-supplied protein database.

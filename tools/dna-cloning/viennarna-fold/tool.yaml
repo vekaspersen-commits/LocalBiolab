@@ -1,0 +1,89 @@
+schema_version: "1.0"
+id: viennarna-fold
+name: ViennaRNA Secondary Structure Fold
+version: "2.8.0"
+category: dna-cloning
+description:
+  summary: Predicts minimum free energy (MFE) RNA secondary structures, dot-bracket hairpins, and pairing fractions for mRNA transcripts or 5'-UTR ribosome-binding regions using ViennaRNA.
+  when_to_use: Use after DNA assembly or codon optimization to check whether a strong 5' mRNA hairpin is sequestering your RBS/start codon and blocking translation, or to inspect riboswitch/gRNA hairpins.
+  citation: "Lorenz et al., Algorithms Mol. Biol. 2011 (ViennaRNA)"
+  docs_url: "https://www.tbi.univie.ac.at/RNA/"
+ports:
+  inputs:
+    - name: sequences
+      label: Input DNA or RNA Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: folding_table
+      label: RNA MFE & Structure Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: rnafold_results.tsv
+    - name: mfe_plot
+      label: Folding Energy Summary Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: rnafold_mfe.png
+    - name: summary_report
+      label: RNA Folding Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: rnafold_summary.json
+parameters:
+  - name: temperature_c
+    label: Folding Temperature (C)
+    type: number
+    default: 37.0
+    min: 4.0
+    max: 80.0
+    help: Simulation temperature in Celsius (37.0 C for E. coli/human; 30.0 C for yeast/in vitro).
+  - name: window_5prime_nt
+    label: 5'-End Window Length (0 = Full)
+    type: integer
+    default: 0
+    min: 0
+    max: 500
+    help: If >0, folds only the first N nucleotides from the 5' end (e.g. 100 nt to screen 5'-UTR + start-codon hairpins quickly).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        viennarna: ">=2.6"
+        matplotlib: ">=3.8"
+        numpy: ">=1.26"
+    command:
+      - "python"
+      - "{tool_dir}/fold_rna.py"
+      - "--input"
+      - "{inputs.sequences}"
+      - "--table-out"
+      - "{outputs.folding_table}"
+      - "--plot-out"
+      - "{outputs.mfe_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--temp={params.temperature_c}"
+      - "--window-5prime={params.window_5prime_nt}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: ViennaRNA-License
+upstream_constraints: "ViennaRNA is free for research, educational, and commercial use and modification, but may not be redistributed for a fee and commercial product inclusion requires contacting the University of Vienna authors."

@@ -1,0 +1,123 @@
+schema_version: "1.0"
+id: motif-scan
+name: InterProScan 5 & PROSITE Motif Scanner
+version: "1.1.0"
+category: homology
+description:
+  summary: Scans protein sequences against full InterProScan 5 member databases (Pfam, PROSITE Patterns & Profiles) via the EMBL-EBI REST API in Online mode, or built-in/custom PROSITE motifs offline in Local mode.
+  when_to_use: Use Online mode (EMBL-EBI InterProScan 5) for publication-grade Pfam/PROSITE domain and motif discovery with zero local database download, or Local mode for instant offline PROSITE/regex screening.
+  citation: "Jones et al., Bioinformatics 2014 (InterProScan 5); Blum et al., NAR 2025 (InterPro); Sigrist et al., NAR 2013 (PROSITE)"
+  docs_url: "https://www.ebi.ac.uk/interpro/about/interproscan/"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: motif_hits
+      label: Detected Motif Matches (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: motif_hits.tsv
+    - name: summary_report
+      label: Motif Scan Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: motif_summary.json
+parameters:
+  - name: use_builtin_library
+    label: Scan Built-in PROSITE Motif Library
+    type: boolean
+    default: true
+    help: Scan sequences against curated catalytic, redox, glycosylation, metal-binding, and localization motifs.
+  - name: custom_pattern
+    label: Custom PROSITE or Regex Pattern (Optional)
+    type: string
+    default: ""
+    help: Optional PROSITE pattern (e.g. 'N-{P}-[ST]-{P}' or 'H-x-H-G') or regular expression to search for.
+  - name: custom_name
+    label: Custom Motif Label
+    type: string
+    default: "Custom_Motif"
+    help: Name reported in the output table for matches of Custom Pattern (Local mode).
+  - name: interpro_email
+    label: EBI Contact Email (Online Mode)
+    type: string
+    default: "localbiolab@users.noreply.github.com"
+    help: Contact email required by the EMBL-EBI InterProScan 5 REST API policy.
+  - name: applications
+    label: InterProScan Databases (Online Mode)
+    type: string
+    default: "ProSitePatterns,ProSiteProfiles,Pfam"
+    help: Comma-separated InterProScan 5 member applications to run online (e.g. 'ProSitePatterns,ProSiteProfiles,Pfam').
+  - name: poll_interval_s
+    label: Online Poll Interval (seconds)
+    type: integer
+    default: 5
+    min: 1
+    max: 60
+    help: Seconds between EMBL-EBI job status polls in Online mode.
+  - name: timeout_s
+    label: Online Timeout (seconds)
+    type: integer
+    default: 600
+    min: 30
+    max: 3600
+    help: Maximum seconds to wait for an EMBL-EBI InterProScan 5 job to complete.
+backends:
+  online:
+    provider: EMBL-EBI InterProScan 5 REST API
+    adapter: adapter.py
+    network_required: true
+    limits: Up to 100 sequences per job; subject to EMBL-EBI REST queue and rate limits.
+    privacy_note: Uploads the query protein sequence(s) to EMBL-EBI servers (www.ebi.ac.uk).
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+    command:
+      - "python"
+      - "{tool_dir}/scan_motifs.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--table-out"
+      - "{outputs.motif_hits}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--use-builtin={params.use_builtin_library}"
+      - "--custom-pattern={params.custom_pattern}"
+      - "--custom-name={params.custom_name}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.1
+        recommended: 0.25
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 80
+      db_size_gb: 0
+license: Apache-2.0
+upstream_constraints: "Online mode queries EMBL-EBI InterProScan 5 REST API (Apache-2.0 software, individual member DB terms apply); Local mode runs built-in/custom PROSITE regex scanning offline."

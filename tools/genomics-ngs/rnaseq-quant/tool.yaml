@@ -1,0 +1,120 @@
+schema_version: "1.0"
+id: rnaseq-quant
+name: Salmon RNA-Seq Quantification
+version: "1.10"
+category: genomics-ngs
+description:
+  summary: Quantifies transcript and gene expression abundances (TPM and raw estimated read counts) directly from FASTQ RNA-seq reads against a reference transcriptome using Salmon.
+  when_to_use: Use after fastp Read QC on RNA-seq FASTQ files to bridge raw sequencing reads into counts tables ready for Differential Expression (diff-expr-stats) and Volcano plots.
+  citation: "Patro et al., Nature Methods 2017 (Salmon)"
+  docs_url: "https://salmon.readthedocs.io/"
+ports:
+  inputs:
+    - name: reads_r1
+      label: RNA-Seq Reads R1 (FASTQ)
+      type: reads.fastq
+      cardinality: single
+      required: true
+    - name: transcriptome
+      label: Reference Transcriptome (DNA FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: reads_r2
+      label: Paired-End Reads R2 (Optional FASTQ)
+      type: reads.fastq
+      cardinality: single
+      required: false
+    - name: cohort_counts
+      label: Cohort Count Matrix to Merge Into (Optional TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: quant_table
+      label: Transcript Quantification (TPM & Counts TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: salmon_quant.tsv
+    - name: counts_matrix
+      label: Sample Count Column (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: gene_counts.tsv
+    - name: summary_report
+      label: Quantification Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: salmon_summary.json
+parameters:
+  - name: sample_name
+    label: Sample Column Name
+    type: string
+    default: "sample_1"
+    required: true
+    pattern: "^[A-Za-z0-9._-]{1,64}$"
+    help: Name used for the sample column in the exported gene_counts.tsv file.
+  - name: kmer_size
+    label: Index K-mer Size (-k)
+    type: integer
+    default: 21
+    min: 11
+    max: 31
+    help: Salmon index k-mer length (31 is standard for 75+ bp reads; 15-21 works better for short reads).
+  - name: library_type
+    label: Library Strandedness (-l)
+    type: enum
+    default: "A"
+    options: ["A", "IU", "ISR", "ISF", "U", "SR", "SF"]
+    help: "'A' automatically infers strandedness and pairing; choose IU/ISR/ISF (paired) or U/SR/SF (single) to override manually."
+  - name: validate_mappings
+    label: Selective Alignment (--validateMappings)
+    type: boolean
+    default: true
+    help: Enable Salmon selective alignment scoring for higher quantification accuracy.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        salmon: ">=1.10"
+        pandas: ">=2.1"
+    command:
+      - "python"
+      - "{tool_dir}/run_quant.py"
+      - "--r1"
+      - "{inputs.reads_r1}"
+      - "--r2={inputs.reads_r2}"
+      - "--transcriptome"
+      - "{inputs.transcriptome}"
+      - "--cohort-counts={inputs.cohort_counts}"
+      - "--quant-out"
+      - "{outputs.quant_table}"
+      - "--counts-out"
+      - "{outputs.counts_matrix}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--sample-name={params.sample_name}"
+      - "--kmer-size={params.kmer_size}"
+      - "--library-type={params.library_type}"
+      - "--validate-mappings={params.validate_mappings}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 2.0
+        recommended: 8.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: GPL-3.0-or-later

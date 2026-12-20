@@ -1,0 +1,139 @@
+schema_version: "1.0"
+id: wetlab-group-stats
+name: Wet-Lab Group Stats & qPCR Plotter
+version: "1.0.0"
+category: analysis
+description:
+  summary: Performs Prism-style group comparison statistics (Welch/Student t-test, Mann-Whitney U, ANOVA/Kruskal-Wallis, BH FDR) and publication-ready box, violin, or bar plots with replicate points and significance brackets, plus optional qPCR 2^(-ddCt) fold-change calculation.
+  when_to_use: Use on wet-lab replicate tables (fluorescence, enzyme activity, mutant screening, or qPCR Ct exports) in CSV or TSV format to test significance and generate figure-ready comparison plots.
+  citation: "Virtanen et al., Nat. Methods 2020 (SciPy); Livak & Schmittgen, Methods 2001 (2^-ddCt)"
+  docs_url: "https://seaborn.pydata.org/generated/seaborn.boxplot.html"
+ports:
+  inputs:
+    - name: data_table
+      label: Replicate Data or qPCR Ct Table (TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: stats_table
+      label: Pairwise Statistical Comparisons (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: group_stats_pairwise.tsv
+    - name: group_summary
+      label: Per-Group Descriptive Stats (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: group_descriptive_stats.tsv
+    - name: comparison_plot
+      label: Prism-Style Group Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: group_comparison_plot.png
+    - name: summary_report
+      label: Statistical Analysis Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: group_stats_summary.json
+parameters:
+  - name: analysis_mode
+    label: Analysis Mode
+    type: enum
+    default: "standard"
+    options: ["standard", "qpcr_ddct"]
+    help: "'standard' compares values directly across groups; 'qpcr_ddct' converts Target Ct and Reference/Housekeeping Ct values into relative 2^(-ddCt) fold changes normalized to the control group."
+  - name: plot_style
+    label: Plot Style
+    type: enum
+    default: "box_points"
+    options: ["box_points", "violin_points", "bar_sem"]
+    help: Visual chart style overlaid with individual biological/technical replicate dots.
+  - name: stat_test
+    label: Pairwise Hypothesis Test
+    type: enum
+    default: "welch_ttest"
+    options: ["welch_ttest", "student_ttest", "mann_whitney"]
+    help: Statistical test for group comparisons (Welch t-test is recommended default; Mann-Whitney U for non-parametric data).
+  - name: control_group
+    label: Control / Reference Group ('auto' or name)
+    type: string
+    default: "auto"
+    help: Reference group name (needed for qPCR ddCt normalization; 'auto' picks the first group in the table).
+  - name: group_column
+    label: Group Column ('auto' for long or wide tables)
+    type: string
+    default: "auto"
+    help: Column with condition labels for tidy long tables, or 'auto' to melt multiple numeric columns into groups.
+  - name: value_column
+    label: Value / Target Ct Column ('auto' or name)
+    type: string
+    default: "auto"
+    help: Numeric measurement column (or Target Ct column in qPCR mode); 'auto' selects automatically.
+  - name: housekeeping_column
+    label: Reference / Housekeeping Ct Column (qPCR mode)
+    type: string
+    default: "auto"
+    help: Reference gene Ct column used when Analysis Mode is 'qpcr_ddct' ('auto' looks for ref/hk/gapdh/16s/actin columns or the second numeric column).
+  - name: y_label
+    label: Y-Axis Label
+    type: string
+    default: "Measured Value"
+    help: Label displayed on the Y-axis of the generated plot.
+  - name: plot_title
+    label: Plot Title
+    type: string
+    default: "Group Comparison"
+    help: Title displayed at the top of the plot.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pandas: ">=2.1"
+        numpy: ">=1.26"
+        scipy: ">=1.11"
+        matplotlib: ">=3.8"
+        seaborn: ">=0.13"
+    command:
+      - "python"
+      - "{tool_dir}/run_group_stats.py"
+      - "--input"
+      - "{inputs.data_table}"
+      - "--stats-out"
+      - "{outputs.stats_table}"
+      - "--summary-table-out"
+      - "{outputs.group_summary}"
+      - "--plot-out"
+      - "{outputs.comparison_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--mode={params.analysis_mode}"
+      - "--plot-style={params.plot_style}"
+      - "--stat-test={params.stat_test}"
+      - "--control-group={params.control_group}"
+      - "--group-col={params.group_column}"
+      - "--value-col={params.value_column}"
+      - "--hk-col={params.housekeeping_column}"
+      - "--y-label={params.y_label}"
+      - "--title={params.plot_title}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 210
+      db_size_gb: 0
+license: GPL-3.0-or-later

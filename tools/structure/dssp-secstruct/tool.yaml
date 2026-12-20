@@ -1,0 +1,68 @@
+schema_version: "1.0"
+id: dssp-secstruct
+name: DSSP Secondary Structure
+version: "4.6.1"
+category: structure
+description:
+  summary: Assigns per-residue secondary structure classes (alpha-helix, beta-sheet, turn, bend, coil), backbone dihedral angles (phi/psi), and solvent accessibility using DSSP (mkdssp).
+  when_to_use: Use on an experimental or predicted 3D protein structure to identify helices, beta strands, and flexible loops before domain trimming, mutation design, or structural comparison.
+  citation: "Kabsch & Sander, Biopolymers 1983; Touw et al., Nucleic Acids Res. 2015 (DSSP)"
+  docs_url: "https://github.com/PDB-REDO/dssp"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: secstruct_table
+      label: Per-Residue Secondary Structure (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: dssp_secondary_structure.tsv
+    - name: summary_report
+      label: Secondary Structure Composition (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: dssp_summary.json
+parameters:
+  - name: chain_filter
+    label: Filter Chain ID (Blank = All)
+    type: string
+    default: ""
+    help: Optional single chain ID to include in the output table and summary (leave blank to report all chains).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        dssp: ">=4.4"
+    command:
+      - "python"
+      - "{tool_dir}/run_dssp.py"
+      - "--input"
+      - "{inputs.structure}"
+      - "--table-out"
+      - "{outputs.secstruct_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--chain={params.chain_filter}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 95
+      db_size_gb: 0
+license: BSD-2-Clause

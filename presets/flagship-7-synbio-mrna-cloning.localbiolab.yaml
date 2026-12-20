@@ -1,0 +1,158 @@
+schema_version: "1.0"
+metadata:
+  name: "7. Synthetic Biology: mRNA/RBS Optimization, Cloning & Sanger QC"
+  description: "End-to-end synthetic biology & RNA engineering workflow: fetch human beta-globin CDS (NM_000518.5) from NCBI Entrez, extract its ORF, design a uridine-depleted human-optimized mRNA alongside ranked siRNA/ASO knockdown targets, branch into E. coli expression engineering (codon optimization, OSTIR ribosome binding rate, 5'-UTR ViennaRNA MFE folding), assemble the construct into a T7 vector via Gibson Assembly, draw its circular plasmid map, and verify cloned Sanger reads."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: fetch_gene
+    tool_id: ncbi-entrez-fetch
+    mode: online
+    parameters:
+      accession: "NM_000518.5"
+      database: "nuccore"
+      timeout_s: 45
+  - id: translate_orf
+    tool_id: dna-translate
+    mode: local
+    parameters:
+      mode: "longest_orf"
+      genetic_code: "standard"
+      min_aa_length: 30
+      include_reverse_strand: true
+  - id: optimize_mrna
+    tool_id: mrna-stability-design
+    mode: local
+    parameters:
+      host_organism: "human"
+      utr5_sequence: "GGAAUAA"
+      deplete_uridine: true
+      candidates_to_screen: 24
+      temperature_c: 37.0
+  - id: design_sirna
+    tool_id: rna-duplex-hybrid
+    mode: local
+    parameters:
+      oligo_type: "sirna_21nt"
+      oligo_length: 21
+      min_gc_pct: 30.0
+      max_gc_pct: 55.0
+      top_n: 25
+      temperature_c: 37.0
+  - id: optimize_bacterial_cds
+    tool_id: codon-optimize
+    mode: local
+    pause_after: true
+    parameters:
+      host_organism: "e_coli_k12"
+      avoid_biobrick_sites: true
+      avoid_golden_gate: true
+      add_stop_codon: true
+  - id: predict_rbs
+    tool_id: ostir-rbs
+    mode: local
+    cpu_cores: 2
+    parameters:
+      asd_sequence: "ACCTCCTTA"
+      start_range_end: 120
+  - id: fold_5prime_rna
+    tool_id: viennarna-fold
+    mode: local
+    parameters:
+      temperature_c: 37.0
+      window_5prime_nt: 60
+  - id: import_vector
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_vector.fasta"
+      auto_detect_type: true
+      file_type: "dna_fasta"
+  - id: assemble_plasmid
+    tool_id: plasmid-assemble
+    mode: local
+    parameters:
+      method: "gibson"
+      cut_enzyme: "EcoRI"
+      overlap_bp: 25
+      vector_name: "pLocalBiolab_T7"
+      insert_name: "Synthetic_HBB"
+  - id: draw_plasmid_map
+    tool_id: plasmid-map
+    mode: local
+    parameters:
+      plasmid_title: "pET_HBB_Construct"
+      min_orf_aa: 80
+      enzymes: "EcoRI, BamHI, HindIII, XbaI, SpeI, PstI"
+      show_cut_sites: true
+  - id: import_sanger
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_sanger_read.fasta"
+      auto_detect_type: true
+      file_type: "dna_fasta"
+  - id: verify_clone
+    tool_id: sanger-verify
+    mode: local
+    parameters:
+      ab1_file_path: ""
+      min_phred_q: 20
+      trim_ends: true
+edges:
+  - from_node: fetch_gene
+    from_port: sequence
+    to_node: translate_orf
+    to_port: dna_sequences
+  - from_node: translate_orf
+    from_port: protein_fasta
+    to_node: optimize_mrna
+    to_port: protein_or_cds
+  - from_node: optimize_mrna
+    from_port: optimized_mrna
+    to_node: design_sirna
+    to_port: target_rna
+  - from_node: translate_orf
+    from_port: protein_fasta
+    to_node: optimize_bacterial_cds
+    to_port: input_sequence
+  - from_node: optimize_bacterial_cds
+    from_port: optimized_dna
+    to_node: predict_rbs
+    to_port: dna_sequence
+  - from_node: optimize_bacterial_cds
+    from_port: optimized_dna
+    to_node: fold_5prime_rna
+    to_port: sequences
+  - from_node: import_vector
+    from_port: imported_file
+    to_node: assemble_plasmid
+    to_port: vector_dna
+  - from_node: optimize_bacterial_cds
+    from_port: optimized_dna
+    to_node: assemble_plasmid
+    to_port: insert_dna
+  - from_node: assemble_plasmid
+    from_port: assembled_genbank
+    to_node: draw_plasmid_map
+    to_port: plasmid_sequence
+  - from_node: optimize_bacterial_cds
+    from_port: optimized_dna
+    to_node: verify_clone
+    to_port: reference_dna
+  - from_node: import_sanger
+    from_port: imported_file
+    to_node: verify_clone
+    to_port: query_dna
+layout:
+  fetch_gene: { x: 80, y: 80 }
+  translate_orf: { x: 362, y: 80 }
+  optimize_mrna: { x: 644, y: 80 }
+  design_sirna: { x: 926, y: 80 }
+  optimize_bacterial_cds: { x: 644, y: 486 }
+  predict_rbs: { x: 926, y: 468 }
+  fold_5prime_rna: { x: 926, y: 814 }
+  import_vector: { x: 80, y: 336 }
+  assemble_plasmid: { x: 926, y: 1144 }
+  draw_plasmid_map: { x: 1208, y: 80 }
+  import_sanger: { x: 80, y: 550 }
+  verify_clone: { x: 926, y: 1558 }

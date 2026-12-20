@@ -1,0 +1,113 @@
+schema_version: "1.0"
+id: seq-length-filter
+name: Sequence Length Filter (SeqKit)
+version: "1.1.0"
+category: sequence-qc
+description:
+  summary: Filters a multi-sequence FASTA file using SeqKit to remove fragments or overly long sequences outside a chosen percentage of a target or reference length.
+  when_to_use: Use after homology search (such as jackhmmer) and before MSA alignment or CD-HIT clustering to discard truncated hits and giant multi-domain fusions. Powered by SeqKit (MIT).
+  citation: "Shen et al., PLoS ONE 2016 / iMeta 2024 (SeqKit)"
+  docs_url: "https://bioinf.shenwei.me/seqkit/"
+ports:
+  inputs:
+    - name: sequences
+      label: Input Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+    - name: reference_sequence
+      label: Target / Reference Protein (Optional FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: false
+  outputs:
+    - name: filtered_fasta
+      label: Retained Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: filtered.fasta
+    - name: removed_fasta
+      label: Removed Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: removed.fasta
+    - name: length_summary
+      label: Length Filter Report (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: length_filter_summary.tsv
+parameters:
+  - name: min_length_pct
+    label: Minimum Length (% of Target)
+    type: number
+    default: 80.0
+    min: 1.0
+    max: 100.0
+    help: Discard sequences shorter than this percentage of the target length (e.g. 80 keeps sequences >= 80% of target length).
+  - name: max_length_pct
+    label: Maximum Length (% of Target)
+    type: number
+    default: 120.0
+    min: 100.0
+    max: 500.0
+    help: Discard sequences longer than this percentage of the target length (e.g. 120 keeps sequences <= 120% of target length).
+  - name: target_length
+    label: Target Length Override (0 = Auto)
+    type: integer
+    default: 0
+    min: 0
+    max: 50000
+    help: Explicit target sequence length in residues. Leave at 0 to use the wired Reference Protein length, or the first input sequence if unwired.
+  - name: strip_gaps
+    label: Ignore Gap Characters ('-' / '.')
+    type: boolean
+    default: true
+    help: Compute ungapped sequence length by ignoring alignment gaps and stop symbols when measuring length.
+  - name: keep_reference
+    label: Always Keep Reference / First Sequence
+    type: boolean
+    default: true
+    help: Ensure the first input sequence is always retained even if length overrides exclude it.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        seqkit: ">=2.8"
+    command:
+      - "python"
+      - "{tool_dir}/filter.py"
+      - "--in"
+      - "{inputs.sequences}"
+      - "--reference"
+      - "{inputs.reference_sequence}"
+      - "--filtered-out"
+      - "{outputs.filtered_fasta}"
+      - "--removed-out"
+      - "{outputs.removed_fasta}"
+      - "--summary-out"
+      - "{outputs.length_summary}"
+      - "--min-pct={params.min_length_pct}"
+      - "--max-pct={params.max_length_pct}"
+      - "--target-length={params.target_length}"
+      - "--strip-gaps={params.strip_gaps}"
+      - "--keep-reference={params.keep_reference}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 110
+      db_size_gb: 0
+license: MIT

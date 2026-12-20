@@ -1,0 +1,174 @@
+schema_version: "1.0"
+id: dca-coevolution
+name: Direct Coupling Analysis (plmc plmDCA / mfDCA)
+version: "1.1.0"
+category: analysis
+description:
+  summary: Computes pseudolikelihood Direct Coupling Analysis (EVcouplings plmc / plmDCA, with mfDCA fallback) across alignment columns to pinpoint coevolving 3D contact pairs and renders an L x L residue coupling heatmap and PDB contact map.
+  when_to_use: Use after trimAl (especially with Trim to Reference enabled) on a deep MSA to map direct residue-residue epistatic couplings across the protein fold. Defaults to EVcouplings plmc (plmDCA, MIT) with optional fast mfDCA mode.
+  citation: "Hopf et al., Nature Biotechnology 2017 (EVcouplings / plmc); Morcos et al., PNAS 2011 (mfDCA); Dunn et al., Bioinformatics 2008 (APC)"
+  docs_url: "https://github.com/debbiemarkslab/plmc"
+ports:
+  inputs:
+    - name: alignment
+      label: Trimmed Multiple Sequence Alignment (FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+    - name: reference_structure
+      label: Reference 3D Structure for Contact Validation (Optional PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: dca_couplings
+      label: Top DCA Coevolving Pairs (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: dca_top_couplings.tsv
+    - name: dca_heatmap
+      label: Residue-by-Residue DCA Coupling Matrix & Domain Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: dca_coupling_matrix.png
+    - name: dca_contact_map
+      label: DCA vs. Structure Contact Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: dca_contact_map.png
+    - name: dca_hubs
+      label: Per-Residue Coupling Hub Scores (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: dca_residue_hubs.tsv
+    - name: summary_report
+      label: DCA Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: dca_summary.json
+parameters:
+  - name: method
+    label: DCA Inference Engine
+    type: enum
+    default: "plmc_plmdca"
+    options: ["plmc_plmdca", "mfdca"]
+    help: "plmc_plmdca: pseudolikelihood maximization via EVcouplings plmc (higher contact precision); mfdca: fast Mean-Field matrix inversion."
+  - name: pseudocount
+    label: mfDCA Pseudocount (Lambda)
+    type: number
+    default: 0.5
+    min: 0.01
+    max: 0.95
+    help: Regularization weight toward uniform background frequencies when inverting the covariance matrix (0.5 is standard for mfDCA).
+  - name: reweight_threshold
+    label: Sequence Reweighting Identity
+    type: number
+    default: 0.8
+    min: 0.5
+    max: 1.0
+    help: Sequences at or above this fractional identity are downweighted to correct phylogenetic sampling bias (0.8 is standard).
+  - name: min_seq_separation
+    label: Min Sequence Separation
+    type: integer
+    default: 5
+    min: 1
+    max: 50
+    help: Minimum |i - j| residue distance reported in Top DCA Coevolving Pairs so local backbone neighbors do not crowd out 3D contacts.
+  - name: top_pairs
+    label: Top Coupled Pairs to Report
+    type: integer
+    default: 500
+    min: 10
+    max: 5000
+    help: Minimum number of top-ranked APC-corrected coevolving pairs to write to dca_top_couplings.tsv (all pairs with dca_apc_score ≥ 0.10, including all ≥ 0.50, are always retained).
+  - name: max_gap_fraction
+    label: Max Column Gap Fraction
+    type: number
+    default: 0.5
+    min: 0.05
+    max: 0.99
+    help: Alignment columns exceeding this gap fraction are excluded from mfDCA matrix inversion to keep covariance estimates stable.
+  - name: colormap
+    label: Heatmap Color Scale
+    type: enum
+    default: "viridis"
+    options: ["viridis", "inferno", "magma", "plasma"]
+    help: Perceptually uniform Matplotlib colormap used for the L x L residue coupling intensity matrix.
+  - name: pdb_contact_cutoff
+    label: PDB Contact Distance Cutoff (Angstrom)
+    type: number
+    default: 8.0
+    min: 3.5
+    max: 20.0
+    help: Maximum inter-residue distance in Angstroms to count a residue pair as a native 3D contact in the reference structure (8.0 A is standard for heavy-atom contacts; 12-16 A is common for C-alpha contacts).
+  - name: contact_distance_type
+    label: PDB Distance Atom Mode
+    type: enum
+    default: "heavy_atom"
+    options: ["heavy_atom", "c_alpha"]
+    help: Measure inter-residue distance as the minimum heavy-atom distance or C-alpha to C-alpha distance when a reference 3D structure is connected.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        plmc: ">=20221105"
+        numpy: ">=1.26"
+        scipy: ">=1.12"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/analyze.py"
+      - "--alignment"
+      - "{inputs.alignment}"
+      - "--reference-structure={inputs.reference_structure}"
+      - "--couplings-out"
+      - "{outputs.dca_couplings}"
+      - "--heatmap-out"
+      - "{outputs.dca_heatmap}"
+      - "--contact-map-out"
+      - "{outputs.dca_contact_map}"
+      - "--hubs-out"
+      - "{outputs.dca_hubs}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--method={params.method}"
+      - "--pseudocount"
+      - "{params.pseudocount}"
+      - "--reweight-threshold"
+      - "{params.reweight_threshold}"
+      - "--min-sep"
+      - "{params.min_seq_separation}"
+      - "--top-pairs"
+      - "{params.top_pairs}"
+      - "--max-gap"
+      - "{params.max_gap_fraction}"
+      - "--colormap"
+      - "{params.colormap}"
+      - "--pdb-cutoff"
+      - "{params.pdb_contact_cutoff}"
+      - "--distance-type"
+      - "{params.contact_distance_type}"
+      - "--threads"
+      - "{resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 1.0
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 310
+      db_size_gb: 0
+license: MIT

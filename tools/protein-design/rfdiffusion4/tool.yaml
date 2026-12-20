@@ -1,0 +1,142 @@
+schema_version: "1.0"
+id: rfdiffusion4
+name: RFdiffusion4 All-Atom Co-Designer (RFD4-Proteina)
+version: "0.0.3"
+category: protein-design
+description:
+  summary: Jointly co-designs all-atom protein sequences and 3D structures for de novo proteins, small-molecule pockets, protein/DNA binders, antibodies, and enzymes using RFD4-Proteina flow matching.
+  when_to_use: Use when you want next-generation all-atom sequence + structure co-design around a small-molecule ligand (.sdf/.mol2/.pdbqt), target receptor/antigen, or enzyme theozyme in one model.
+  citation: "Institute for Protein Design & NVIDIA, 2026 (RFD4-Proteina / RFdiffusion4)"
+  docs_url: "https://github.com/RosettaCommons/RFD4-Proteina"
+ports:
+  inputs:
+    - name: input_structure
+      label: Optional Input Complex / Target Structure (PDB or mmCIF)
+      type: structure.any
+      cardinality: single
+      required: false
+    - name: ligand_file
+      label: Optional Standalone Ligand (SDF / MOL2 / PDBQT)
+      type: ligand.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: best_design_pdb
+      label: Top Generated Design (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: rfdiffusion4_best_design.pdb
+    - name: best_design_cif
+      label: Top Generated All-Atom Design (mmCIF)
+      type: structure.mmcif
+      cardinality: single
+      required: true
+      filename: rfdiffusion4_best_design.cif
+    - name: designed_sequences
+      label: Co-Designed Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: rfdiffusion4_sequences.fasta
+    - name: all_designs_pdb
+      label: All Generated Designs (Multi-MODEL PDB)
+      type: structure.pdb
+      cardinality: multi
+      required: true
+      filename: rfdiffusion4_all_designs.pdb
+    - name: design_metrics
+      label: Design Geometry & Co-Design Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: rfdiffusion4_metrics.tsv
+    - name: summary_report
+      label: RFdiffusion4 Run Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: rfdiffusion4_summary.json
+parameters:
+  - name: contigs
+    label: Contig Specification
+    type: string
+    default: "120-120"
+    help: "RFD4 contig specification (e.g. '120-120' for a 120-aa de novo pocket around a ligand, or '50-120, /0, A17-131' for a binder against target chain A)."
+  - name: ligand_resname
+    label: Target Ligand Code ('auto', 'none', or code)
+    type: string
+    default: "auto"
+    help: Three-letter residue code of the small molecule ('auto' detects the first non-water ligand or labels standalone ligands as UNL; 'none' disables ligand conditioning).
+  - name: num_designs
+    label: Number of Replicates to Sample
+    type: integer
+    default: 2
+    min: 1
+    max: 32
+    help: Number of joint sequence-structure replicates to generate (1-2 for quick exploration; 8-16 for production).
+  - name: diffusion_steps
+    label: Flow-Matching Steps (nsteps)
+    type: integer
+    default: 60
+    min: 5
+    max: 200
+    help: Number of integration steps during RFD4 sampling (10-20 for quick smoke tests, 60 for default quality).
+  - name: compute_device
+    label: Compute Device
+    type: enum
+    default: "gpu"
+    options: ["gpu", "auto", "cpu"]
+    help: "gpu runs on CUDA (cu13 or cu12 matched to host NVIDIA driver); auto falls back to CPU on CUDA errors; cpu forces CPU execution."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+        pyyaml: ">=6.0"
+        rdkit: ">=2024.03"
+        pip: "*"
+        uv: ">=0.5"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/run_rfdiffusion4.py"
+      - "--input={inputs.input_structure}"
+      - "--ligand-file={inputs.ligand_file}"
+      - "--best-pdb-out"
+      - "{outputs.best_design_pdb}"
+      - "--best-cif-out"
+      - "{outputs.best_design_cif}"
+      - "--sequences-out"
+      - "{outputs.designed_sequences}"
+      - "--all-pdb-out"
+      - "{outputs.all_designs_pdb}"
+      - "--metrics-out"
+      - "{outputs.design_metrics}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--contigs={params.contigs}"
+      - "--ligand={params.ligand_resname}"
+      - "--num-designs={params.num_designs}"
+      - "--diffusion-steps={params.diffusion_steps}"
+      - "--compute-device={params.compute_device}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 2
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 8.0
+        recommended: 16.0
+      gpu:
+        mode: optional
+        vram_gb: 8.0
+      env_size_mb: 7000
+      db_size_gb: 1.8
+license: BSD-3-Clause
+upstream_constraints: First run installs rfd4-proteina with driver-matched CUDA kernels (cu13/cu12) inside the isolated Pixi environment and caches the ~1.7 GB Hugging Face RFD4-Proteina bundle under ~/.local/share/localbiolab/cache/rfdiffusion4/hf_home.

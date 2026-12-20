@@ -1,0 +1,77 @@
+schema_version: "1.0"
+id: seq-reformat
+name: Sequence Reformatter
+version: "1.0.0"
+category: sequence-qc
+description:
+  summary: Converts sequence and alignment files cleanly between FASTA, FASTQ, GenBank, Stockholm, and Clustal formats.
+  when_to_use: Use between tools when one tool outputs FASTQ, GenBank, or Stockholm and the next tool expects FASTA or aligned FASTA.
+  citation: "Cock et al., Bioinformatics 2009 (Biopython)"
+  docs_url: "https://biopython.org/wiki/SeqIO"
+ports:
+  inputs:
+    - name: input_file
+      label: Input Sequence or Alignment File
+      type: bio.any
+      cardinality: multi
+      required: true
+  outputs:
+    - name: output_file
+      label: Reformatted Output File
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: reformatted.out
+      type_from_param:
+        param: output_format
+        map:
+          protein_fasta: sequence.protein.fasta
+          dna_fasta: sequence.dna.fasta
+          msa_fasta: alignment.msa.fasta
+          stockholm: alignment.stockholm
+parameters:
+  - name: input_format
+    label: Input Format
+    type: enum
+    default: "fasta"
+    options: ["fasta", "fastq", "genbank", "stockholm", "clustal"]
+    help: Format of the incoming file.
+  - name: output_format
+    label: Output Format & Type
+    type: enum
+    default: "protein_fasta"
+    options: ["protein_fasta", "dna_fasta", "msa_fasta", "stockholm"]
+    help: Target output format; also updates the output port type so downstream connections stay valid.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+    command:
+      - "python"
+      - "{tool_dir}/reformat.py"
+      - "--in"
+      - "{inputs.input_file}"
+      - "--in-fmt"
+      - "{params.input_format}"
+      - "--out"
+      - "{outputs.output_file}"
+      - "--out-fmt"
+      - "{params.output_format}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 90
+      db_size_gb: 0
+license: GPL-3.0-or-later

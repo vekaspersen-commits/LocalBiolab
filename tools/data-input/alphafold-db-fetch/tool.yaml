@@ -1,0 +1,72 @@
+schema_version: "1.0"
+id: alphafold-db-fetch
+name: AlphaFold DB Fetcher
+version: "1.0.0"
+category: data-input
+description:
+  summary: Downloads pre-computed AlphaFold2 3D protein structures (mmCIF or PDB) and sequences from the EMBL-EBI AlphaFold Protein Structure Database by UniProt accession.
+  when_to_use: Use when you have a UniProt accession (such as P69905 or P00720) and want a ready-made predicted 3D structure in seconds without running local structure folding.
+  citation: "Varadi et al., Nucleic Acids Research 2024 (AlphaFold Protein Structure Database)"
+  docs_url: "https://alphafold.ebi.ac.uk/api-docs"
+ports:
+  inputs: []
+  outputs:
+    - name: sequence
+      label: Protein Sequence (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: alphafold_sequence.fasta
+    - name: structure
+      label: AlphaFold Predicted 3D Structure
+      type: structure.mmcif
+      cardinality: single
+      required: true
+      filename: alphafold_structure.cif
+      type_from_param:
+        param: structure_format
+        map:
+          cif: structure.mmcif
+          pdb: structure.pdb
+    - name: summary_report
+      label: AlphaFold Entry Metadata (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: alphafold_summary.json
+parameters:
+  - name: uniprot_accession
+    label: UniProt Accession
+    type: string
+    default: "P69905"
+    required: true
+    pattern: "^[A-Za-z0-9_-]{4,16}$"
+    help: UniProt accession identifier (for example P69905 for human hemoglobin alpha or P00720 for T4 lysozyme).
+  - name: structure_format
+    label: Structure File Format
+    type: enum
+    default: "cif"
+    options: ["cif", "pdb"]
+    help: mmCIF (.cif) is recommended for modern structure viewers and OpenMM/US-align; PDB (.pdb) is needed by legacy docking or GROMACS tools.
+backends:
+  online:
+    provider: AlphaFold Protein Structure Database (EBI)
+    adapter: adapter.py
+    network_required: true
+    limits: Public EMBL-EBI REST API; reasonable per-request usage.
+    privacy_note: Sends only the public UniProt accession to alphafold.ebi.ac.uk.
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+license: CC-BY-4.0
+upstream_constraints: Requires internet access to alphafold.ebi.ac.uk.

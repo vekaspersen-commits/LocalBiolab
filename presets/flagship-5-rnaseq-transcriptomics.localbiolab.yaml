@@ -1,0 +1,129 @@
+schema_version: "1.0"
+metadata:
+  name: "5. Transcriptomics: Raw RNA-Seq Reads to Differential Expression & Pathways"
+  description: "End-to-end RNA-Seq workflow with zero disconnected branches: trim & QC raw sequencing reads with fastp, selectively align & quantify transcripts with Salmon while merging the quantified sample directly into the replicate cohort count matrix, compute log2 fold-changes & BH FDR differential expression statistics, inspect interactive Volcano & MA plots plus a clustered PCA Z-score heatmap, and run GO Biological Process pathway enrichment."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: import_reads
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_rnaseq_treat4.fastq"
+      auto_detect_type: true
+      file_type: "reads_fastq"
+  - id: import_transcriptome
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_rnaseq_transcripts.fasta"
+      auto_detect_type: true
+      file_type: "dna_fasta"
+  - id: import_cohort_counts
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_counts.tsv"
+      auto_detect_type: true
+      file_type: "table_tsv"
+  - id: qc_reads
+    tool_id: fastp-qc
+    mode: local
+    cpu_cores: 4
+    parameters:
+      qualified_quality_phred: 20
+      min_length: 30
+      cut_right: true
+      dedup: false
+  - id: quant_salmon
+    tool_id: rnaseq-quant
+    mode: local
+    cpu_cores: 4
+    parameters:
+      sample_name: "treat_4"
+      kmer_size: 19
+      library_type: "A"
+      validate_mappings: true
+  - id: calc_de
+    tool_id: diff-expr-stats
+    mode: local
+    cpu_cores: 4
+    pause_after: true
+    parameters:
+      method: "welch_ttest_log2"
+      control_columns: ""
+      treated_columns: ""
+      pseudocount: 1.0
+      fdr_cutoff: 0.05
+      lfc_cutoff: 1.0
+  - id: plot_volcano
+    tool_id: volcano-plot
+    mode: local
+    parameters:
+      gene_column: "auto"
+      lfc_column: "auto"
+      pval_column: "auto"
+      lfc_cutoff: 1.0
+      pval_cutoff: 0.05
+      top_labels: 15
+      plot_title: "Differential Expression Volcano Plot"
+  - id: plot_pca_hm
+    tool_id: pca-heatmap
+    mode: local
+    parameters:
+      top_variable_genes: 30
+      log2_transform: true
+      cluster_samples: true
+      cluster_features: true
+  - id: enrich_pathways
+    tool_id: pathway-enrichment
+    mode: local
+    parameters:
+      gene_column: "auto"
+      direction: "all"
+      gene_sets: "GO_Biological_Process_2023"
+      organism: "Human"
+      top_terms: 15
+      gmt_file_path: ""
+edges:
+  - from_node: import_reads
+    from_port: imported_file
+    to_node: qc_reads
+    to_port: reads
+  - from_node: qc_reads
+    from_port: trimmed_reads
+    to_node: quant_salmon
+    to_port: reads_r1
+  - from_node: import_transcriptome
+    from_port: imported_file
+    to_node: quant_salmon
+    to_port: transcriptome
+  - from_node: import_cohort_counts
+    from_port: imported_file
+    to_node: quant_salmon
+    to_port: cohort_counts
+  - from_node: quant_salmon
+    from_port: counts_matrix
+    to_node: calc_de
+    to_port: counts_table
+  - from_node: calc_de
+    from_port: de_results
+    to_node: plot_volcano
+    to_port: de_table
+  - from_node: calc_de
+    from_port: normalized_counts
+    to_node: plot_pca_hm
+    to_port: matrix_table
+  - from_node: plot_volcano
+    from_port: significant_hits
+    to_node: enrich_pathways
+    to_port: gene_table
+layout:
+  import_reads: { x: 80, y: 80 }
+  import_transcriptome: { x: 80, y: 294 }
+  import_cohort_counts: { x: 80, y: 508 }
+  qc_reads: { x: 362, y: 80 }
+  quant_salmon: { x: 644, y: 80 }
+  calc_de: { x: 926, y: 80 }
+  plot_volcano: { x: 1208, y: 80 }
+  plot_pca_hm: { x: 1208, y: 454 }
+  enrich_pathways: { x: 1490, y: 80 }

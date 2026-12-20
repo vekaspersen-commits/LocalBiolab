@@ -1,0 +1,107 @@
+schema_version: "1.0"
+id: promoter-terminator-scan
+name: Bacterial Operon, RBS & Terminator Scanner (Pyrodigal + TransTermHP)
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Scans DNA constructs on both strands for bacterial sigma-70 promoters (-35/-10 motifs), ORFs and Shine-Dalgarno RBS sites (Pyrodigal), and Rho-independent hairpin terminators (TransTermHP), exporting GenBank annotations and an operon map.
+  when_to_use: Use on synthetic plasmids, BioBrick parts, or prokaryotic contigs to annotate bacterial ORFs/RBS (Pyrodigal), Rho-independent terminators (TransTermHP), and sigma-70 promoter motifs. For full genome annotation with functional gene names, use Bakta or Prokka.
+  citation: "Larralde, JOSS 2022 (Pyrodigal); Hyatt et al., BMC Bioinformatics 2010 (Prodigal); Kingsford et al., Genome Biology 2007 (TransTermHP)"
+  docs_url: "https://pyrodigal.readthedocs.io/"
+ports:
+  inputs:
+    - name: dna_sequence
+      label: Input DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: features_table
+      label: Regulatory Features Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: regulatory_features.tsv
+    - name: annotated_genbank
+      label: Annotated Construct (GenBank)
+      type: sequence.genbank
+      cardinality: single
+      required: true
+      filename: annotated_construct.gb
+    - name: operon_plot
+      label: Operon Architecture Map (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: operon_map.png
+    - name: summary_report
+      label: Regulatory Scan Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: scan_summary.json
+parameters:
+  - name: min_promoter_score
+    label: Min Sigma-70 Promoter Score
+    type: number
+    default: 0.70
+    min: 0.40
+    max: 1.0
+    help: Motif match score (0 to 1) required across the -35 (TTGACA) and -10 (TATAAT) hexamers.
+  - name: max_terminator_mfe
+    label: Max Terminator Stem MFE (kcal/mol)
+    type: number
+    default: -6.0
+    min: -25.0
+    max: -2.0
+    help: Hairpin stability cutoff (more negative = stronger stem-loop) before the poly-U/T tract.
+  - name: min_orf_aa
+    label: Min ORF Length (amino acids)
+    type: integer
+    default: 50
+    min: 20
+    max: 500
+    help: Shortest open reading frame annotated as a candidate CDS feature.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pyrodigal: ">=3.0"
+        transtermhp: ">=2.09"
+        viennarna: ">=2.6"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/scan_regulatory.py"
+      - "--input"
+      - "{inputs.dna_sequence}"
+      - "--table-out"
+      - "{outputs.features_table}"
+      - "--gb-out"
+      - "{outputs.annotated_genbank}"
+      - "--plot-out"
+      - "{outputs.operon_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--min-promoter-score={params.min_promoter_score}"
+      - "--max-term-mfe={params.max_terminator_mfe}"
+      - "--min-orf-aa={params.min_orf_aa}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 230
+      db_size_gb: 0
+license: GPL-3.0-or-later
+upstream_constraints: "Uses Pyrodigal (GPL-3.0), TransTermHP (GPL-3.0), and optional ViennaRNA bindings (ViennaRNA-License) in its isolated Pixi environment."

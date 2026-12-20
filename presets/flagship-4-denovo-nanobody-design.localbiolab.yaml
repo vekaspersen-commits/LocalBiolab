@@ -1,0 +1,128 @@
+schema_version: "1.0"
+metadata:
+  name: "4. De Novo Therapeutic Nanobody Design & Epitope Affinity (PD-L1)"
+  description: "End-to-end therapeutic nanobody design against target antigen PD-L1 (5O45): repair crystal antigen with PDBFixer, prepare an HLT nanobody framework (3EAK) with antibody-hlt-prep, generate de novo CDR backbones against the epitope with RFantibody, inverse-fold CDR sequences with AntiFold, annotate IMGT CDR boundaries with AbNumber, and score interface binding Kd (PRODIGY) and buried surface area (FreeSASA)."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: fetch_antigen
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "5O45"
+      structure_format: "pdb"
+      chain_index: 1
+  - id: clean_antigen
+    tool_id: pdbfixer-prep
+    mode: local
+    parameters:
+      ph: 7.4
+      remove_heterogens: "remove_all"
+      add_missing_residues: false
+      add_missing_atoms: true
+      add_hydrogens: true
+      replace_nonstandard: true
+      keep_chains: "A"
+  - id: fetch_framework
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "3EAK"
+      structure_format: "pdb"
+      chain_index: 1
+  - id: prep_hlt
+    tool_id: antibody-hlt-prep
+    mode: local
+    parameters:
+      heavy_chain: "auto"
+      light_chain: "none"
+      target_chain: "none"
+      scheme: "chothia"
+  - id: design_nanobody
+    tool_id: rfantibody
+    mode: local
+    cpu_cores: 4
+    pause_after: true
+    parameters:
+      antibody_format: "nanobody"
+      design_loops: "H1:7,H2:6,H3:5-13"
+      hotspot_residues: ""
+      num_designs: 2
+      diffusion_steps: 25
+      compute_device: "gpu"
+  - id: design_cdr_seqs
+    tool_id: antifold
+    mode: local
+    cpu_cores: 4
+    parameters:
+      heavy_chain: "H"
+      light_chain: ""
+      antigen_chain: "T"
+      regions: "CDR1 CDR2 CDR3"
+      num_seq_per_target: 8
+      sampling_temp: 0.2
+  - id: annotate_cdrs
+    tool_id: abnumber-cdr
+    mode: local
+    parameters:
+      scheme: "imgt"
+      cdr_definition: "imgt"
+  - id: score_interface_affinity
+    tool_id: prodigy-affinity
+    mode: local
+    parameters:
+      selection_a: "T"
+      selection_b: "H"
+      temperature_c: 25.0
+      distance_cutoff: 5.5
+      acc_threshold: 0.05
+  - id: measure_interface_sasa
+    tool_id: freesasa-sasa
+    mode: local
+    parameters:
+      algorithm: "LeeRichards"
+      probe_radius: 1.4
+      n_slices: 20
+      include_hetatm: false
+edges:
+  - from_node: fetch_antigen
+    from_port: structure
+    to_node: clean_antigen
+    to_port: structure
+  - from_node: clean_antigen
+    from_port: fixed_pdb
+    to_node: design_nanobody
+    to_port: target_antigen
+  - from_node: fetch_framework
+    from_port: structure
+    to_node: prep_hlt
+    to_port: antibody_pdb
+  - from_node: prep_hlt
+    from_port: hlt_framework_pdb
+    to_node: design_nanobody
+    to_port: framework_pdb
+  - from_node: design_nanobody
+    from_port: best_complex
+    to_node: design_cdr_seqs
+    to_port: structure
+  - from_node: design_cdr_seqs
+    from_port: designed_sequences
+    to_node: annotate_cdrs
+    to_port: sequences
+  - from_node: design_nanobody
+    from_port: best_complex
+    to_node: score_interface_affinity
+    to_port: complex_structure
+  - from_node: design_nanobody
+    from_port: best_complex
+    to_node: measure_interface_sasa
+    to_port: structure
+layout:
+  fetch_antigen: { x: 80, y: 80 }
+  clean_antigen: { x: 362, y: 80 }
+  fetch_framework: { x: 80, y: 294 }
+  prep_hlt: { x: 362, y: 368 }
+  design_nanobody: { x: 644, y: 80 }
+  design_cdr_seqs: { x: 926, y: 80 }
+  annotate_cdrs: { x: 1208, y: 80 }
+  score_interface_affinity: { x: 926, y: 426 }
+  measure_interface_sasa: { x: 926, y: 730 }

@@ -1,0 +1,92 @@
+schema_version: "1.0"
+id: restriction-digest
+name: Restriction Enzyme Digest & Virtual Gel (REBASE / Biopython)
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Simulates restriction enzyme digestion across the full REBASE library (1,000+ enzymes via Biopython Bio.Restriction) on linear or circular DNA/plasmids, reports cut sites and fragment sizes, and draws a simulated agarose gel alongside a 1 kb ladder.
+  when_to_use: Use before wet-lab cloning or gel verification to check which restriction enzymes cut your plasmid or insert cleanly and preview expected diagnostic band sizes. Uses Biopython Bio.Restriction (REBASE).
+  citation: "Roberts et al., NAR 2023 (REBASE); Cock et al., Bioinformatics 2009 (Biopython Bio.Restriction)"
+  docs_url: "https://biopython.org/docs/latest/api/Bio.Restriction.html"
+ports:
+  inputs:
+    - name: dna_sequence
+      label: Input DNA / Plasmid (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: fragments_table
+      label: Restriction Cuts & Fragment Sizes (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: restriction_fragments.tsv
+    - name: virtual_gel
+      label: Simulated Agarose Gel (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: virtual_gel.png
+    - name: digest_summary
+      label: Digest Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: digest_summary.json
+parameters:
+  - name: enzymes
+    label: Enzyme List (or 'ALL')
+    type: string
+    default: "EcoRI, BamHI, HindIII, XbaI, SpeI, PstI"
+    help: Comma-separated enzyme names (e.g. 'EcoRI, XbaI, BsaI') or 'ALL' to screen all 32 built-in common cloning enzymes.
+  - name: topology
+    label: DNA Topology
+    type: enum
+    default: "circular"
+    options: ["circular", "linear"]
+    help: Choose 'circular' for plasmids/vectors (wraps cut fragments across position 1) or 'linear' for PCR amplicons and genomic fragments.
+  - name: gel_percent
+    label: Agarose Gel Percentage (%)
+    type: number
+    default: 1.0
+    min: 0.5
+    max: 3.0
+    help: Agarose gel concentration (%) used to compute realistic DNA band migration spacing in the virtual gel image.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/digest.py"
+      - "--in"
+      - "{inputs.dna_sequence}"
+      - "--table-out"
+      - "{outputs.fragments_table}"
+      - "--plot-out"
+      - "{outputs.virtual_gel}"
+      - "--summary-out"
+      - "{outputs.digest_summary}"
+      - "--enzymes={params.enzymes}"
+      - "--topology={params.topology}"
+      - "--gel-pct={params.gel_percent}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 175
+      db_size_gb: 0
+license: BSD-3-Clause

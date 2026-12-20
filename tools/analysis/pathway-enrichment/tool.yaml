@@ -1,0 +1,123 @@
+schema_version: "1.0"
+id: pathway-enrichment
+name: Pathway & GO Enrichment (GSEApy)
+version: "1.1.0"
+category: analysis
+description:
+  summary: Identifies over-represented Gene Ontology (GO), KEGG, Reactome, or custom .gmt pathways from differential expression hit lists using GSEApy Enrichr / ORA.
+  when_to_use: Use after Volcano & MA Plot Studio (wiring significant_hits.tsv) or Differential Expression Stats to discover which biological pathways your up- or down-regulated genes belong to.
+  citation: "Fang et al., Bioinformatics 2023 (GSEApy); Xie et al., Curr. Protoc. 2021 (Enrichr)"
+  docs_url: "https://gseapy.readthedocs.io/"
+ports:
+  inputs:
+    - name: gene_table
+      label: Significant Hits or Gene List (TSV/CSV)
+      type: table.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: enrichment_table
+      label: Enriched Pathways Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: enriched_pathways.tsv
+    - name: dot_plot
+      label: Pathway Enrichment Dot Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: pathway_dotplot.png
+    - name: summary_report
+      label: Pathway Enrichment Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: enrichment_summary.json
+parameters:
+  - name: gene_column
+    label: Gene Symbol Column ('auto' or name)
+    type: string
+    default: "auto"
+    help: Column containing gene symbols ('auto' detects gene/symbol or uses column 1).
+  - name: direction
+    label: Regulation Filter
+    type: enum
+    default: "all"
+    options: ["all", "up", "down"]
+    help: Filter hits by the regulation column (UP, DOWN, or all) when wired from Volcano Plot.
+  - name: gene_sets
+    label: Enrichr Pathway Library
+    type: enum
+    default: "GO_Biological_Process_2023"
+    options:
+      - "GO_Biological_Process_2023"
+      - "KEGG_2021_Human"
+      - "Reactome_2022"
+      - "WikiPathways_2024_Human"
+      - "GO_Molecular_Function_2023"
+    help: Pathway database queried via Enrichr (ignored if a custom local .gmt file path is supplied below).
+  - name: organism
+    label: Organism
+    type: enum
+    default: "Human"
+    options: ["Human", "Mouse", "Yeast", "Fly", "Worm", "Fish"]
+    help: Target organism used by Enrichr gene-set lookup.
+  - name: top_terms
+    label: Top Pathways to Plot
+    type: integer
+    default: 15
+    min: 5
+    max: 40
+    help: Maximum number of top enriched pathways shown in the dot plot.
+  - name: gmt_file_path
+    label: Optional Local .gmt Gene-Set Path
+    type: string
+    default: ""
+    help: Optional local .gmt gene-set file for completely offline enrichment (leave blank to query Enrichr).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pandas: ">=2.1"
+        numpy: ">=1.26"
+        scipy: ">=1.11"
+        matplotlib: ">=3.8"
+        pip: "*"
+      pypi_dependencies:
+        gseapy: ">=1.1"
+    command:
+      - "python"
+      - "{tool_dir}/run_enrichment.py"
+      - "--input"
+      - "{inputs.gene_table}"
+      - "--table-out"
+      - "{outputs.enrichment_table}"
+      - "--plot-out"
+      - "{outputs.dot_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--gene-col={params.gene_column}"
+      - "--direction={params.direction}"
+      - "--gene-sets={params.gene_sets}"
+      - "--organism={params.organism}"
+      - "--top-terms={params.top_terms}"
+      - "--gmt-path={params.gmt_file_path}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 2.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 240
+      db_size_gb: 0
+license: MIT
+upstream_constraints: Queries Enrichr online API unless a local .gmt file is provided.

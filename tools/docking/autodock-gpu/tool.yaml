@@ -1,0 +1,175 @@
+schema_version: "1.0"
+id: autodock-gpu
+name: AutoDock-GPU Docking
+version: "1.6.0"
+category: docking
+description:
+  summary: Runs CUDA GPU-accelerated molecular docking (AutoDock-GPU v1.6) to predict ligand binding poses and affinity scores inside the prepared receptor grid.
+  when_to_use: Use after AutoDock Receptor & Ligand Prep to dock small molecules against protein binding pockets on an NVIDIA GPU in seconds.
+  citation: "Santos-Martins et al., J. Chem. Theory Comput. 2021 (AutoDock-GPU)"
+  docs_url: "https://github.com/ccsb-scripps/AutoDock-GPU"
+ports:
+  inputs:
+    - name: grid_fld
+      label: AutoGrid Affinity Map Index (.maps.fld)
+      type: docking.grid_fld
+      cardinality: single
+      required: true
+    - name: ligand_pdbqt
+      label: Prepared Ligand (PDBQT)
+      type: ligand.pdbqt
+      cardinality: single
+      required: true
+    - name: receptor_pdbqt
+      label: Prepared Receptor (Optional PDBQT for Complex Export)
+      type: structure.pdbqt
+      cardinality: single
+      required: false
+  outputs:
+    - name: docking_scores
+      label: Ranked Binding Affinity Scores (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: docking_scores.tsv
+    - name: best_pose
+      label: Top Docked Protein-Ligand Complex (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: docked_complex.pdb
+    - name: top_complexes
+      label: Top N Docked Complexes (Multi-MODEL PDB)
+      type: structure.pdb
+      cardinality: multi
+      required: true
+      filename: top_complexes.pdb
+    - name: best_ligand
+      label: Top N Docked Ligand Poses (Multi-MODEL PDBQT)
+      type: ligand.pdbqt
+      cardinality: multi
+      required: true
+      filename: top_poses.pdbqt
+    - name: pocket_residues
+      label: Best-Pose Binding Pocket Residues (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: pocket_residues.tsv
+    - name: docking_summary
+      label: Docking Run Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: docking_summary.json
+parameters:
+  - name: nrun
+    label: LGA Docking Runs
+    type: integer
+    default: 20
+    min: 1
+    max: 200
+    help: Number of independent Lamarckian Genetic Algorithm docking searches (20-50 is standard; more runs improve pose convergence).
+  - name: max_evals
+    label: Max Score Evaluations per Run
+    type: integer
+    default: 2500000
+    min: 100000
+    max: 25000000
+    help: Upper limit on energy evaluations per LGA run (2,500,000 is AutoDock-GPU default).
+  - name: heuristics
+    label: Adaptive Heuristics
+    type: boolean
+    default: true
+    help: Let AutoDock-GPU automatically scale evaluations and search parameters to ligand rotatable bonds.
+  - name: seed
+    label: Random Seed (0 = automatic)
+    type: integer
+    default: 42
+    min: 0
+    max: 999999
+    help: Fixed RNG seed for reproducible docking runs (set 0 to seed from system time).
+  - name: top_n_poses
+    label: Top Docked Poses to Export
+    type: integer
+    default: 5
+    min: 1
+    max: 50
+    help: Number of top-ranked distinct binding clusters to export into top_poses.pdbqt, top_complexes.pdb, and pose_1..N_complex.pdb files.
+  - name: min_pose_rmsd
+    label: Cluster RMSD Cutoff (A)
+    type: number
+    default: 2.0
+    min: 0.0
+    max: 10.0
+    help: Minimum heavy-atom RMSD (Angstroms) between exported Top N poses so each represents a distinct binding pocket/orientation (0.0 disables clustering).
+  - name: pocket_cutoff_angstrom
+    label: Binding Pocket Radius (A)
+    type: number
+    default: 4.5
+    min: 2.0
+    max: 12.0
+    help: Exports receptor residues with heavy atoms within this distance (Angstroms) of the best docked ligand pose into pocket_residues.tsv (can be wired into ThermoMPNN to lock the active site).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      cuda: true
+      dependencies:
+        python: "3.12.*"
+        cuda-version: ">=12.8,<13"
+        cuda-nvcc: ">=12.8,<13"
+        cuda-cudart-dev: ">=12.8,<13"
+        libcurand-dev: "10.*"
+        gxx_linux-64: ">=12,<15"
+        make: ">=4.3"
+    command:
+      - "python"
+      - "{tool_dir}/dock.py"
+      - "--grid-fld"
+      - "{inputs.grid_fld}"
+      - "--ligand"
+      - "{inputs.ligand_pdbqt}"
+      - "--receptor"
+      - "{inputs.receptor_pdbqt}"
+      - "--nrun"
+      - "{params.nrun}"
+      - "--nev"
+      - "{params.max_evals}"
+      - "--heuristics"
+      - "{params.heuristics}"
+      - "--seed"
+      - "{params.seed}"
+      - "--top-n"
+      - "{params.top_n_poses}"
+      - "--min-rmsd"
+      - "{params.min_pose_rmsd}"
+      - "--pocket-cutoff"
+      - "{params.pocket_cutoff_angstrom}"
+      - "--scores-out"
+      - "{outputs.docking_scores}"
+      - "--pose-out"
+      - "{outputs.best_pose}"
+      - "--top-complexes-out"
+      - "{outputs.top_complexes}"
+      - "--best-ligand-out"
+      - "{outputs.best_ligand}"
+      - "--pocket-out"
+      - "{outputs.pocket_residues}"
+      - "--summary-out"
+      - "{outputs.docking_summary}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 2
+        supports_multithreading: false
+      ram_gb:
+        min: 2.0
+        recommended: 4.0
+      gpu:
+        mode: required
+        vram_gb: 4.0
+      env_size_mb: 850
+      db_size_gb: 0
+license: LGPL-2.1-or-later OR GPL-2.0-or-later

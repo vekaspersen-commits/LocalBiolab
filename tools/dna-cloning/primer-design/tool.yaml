@@ -1,0 +1,120 @@
+schema_version: "1.0"
+id: primer-design
+name: PCR Primer Designer (Primer3)
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Designs balanced forward and reverse PCR primer pairs using Primer3 (primer3-py) with full thermodynamic melting temperature, hairpin, homodimer, and heterodimer stability screening.
+  when_to_use: Use when planning PCR amplification, Gibson assembly overlaps, or colony PCR verification for a gene or plasmid target. Uses Primer3 (GPL-2.0) thermodynamic alignment models.
+  citation: "Untergasser et al., Nucleic Acids Research 2012 (Primer3); Koressaar & Remm 2007; libnano/primer3-py"
+  docs_url: "https://libnano.github.io/primer3-py/"
+ports:
+  inputs:
+    - name: template_dna
+      label: Template DNA Sequence (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+  outputs:
+    - name: primer_pairs
+      label: Ranked PCR Primer Pairs (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: primer_pairs.tsv
+    - name: primers_fasta
+      label: Primer Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+      filename: designed_primers.fasta
+    - name: design_summary
+      label: Primer Design Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: primer_summary.json
+parameters:
+  - name: target_start
+    label: Target Region Start (bp)
+    type: integer
+    default: 1
+    min: 1
+    max: 1000000
+    help: 1-based start nucleotide position of the amplicon region inside the template.
+  - name: target_end
+    label: Target Region End (bp, 0 = full length)
+    type: integer
+    default: 0
+    min: 0
+    max: 1000000
+    help: 1-based end position of the amplicon (set 0 to amplify through the end of the template).
+  - name: target_tm
+    label: Target Melting Temperature (C)
+    type: number
+    default: 60.0
+    min: 45.0
+    max: 75.0
+    help: Desired annealing temperature (Tm) in Celsius for both forward and reverse primers.
+  - name: min_primer_len
+    label: Minimum Primer Length (nt)
+    type: integer
+    default: 18
+    min: 14
+    max: 30
+    help: Shortest allowed primer length in nucleotides.
+  - name: max_primer_len
+    label: Maximum Primer Length (nt)
+    type: integer
+    default: 26
+    min: 18
+    max: 35
+    help: Longest allowed primer length in nucleotides.
+  - name: max_pairs
+    label: Max Primer Pairs to Return
+    type: integer
+    default: 5
+    min: 1
+    max: 20
+    help: Number of top-ranked balanced forward/reverse primer pairs to export.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        pip: "*"
+      pypi_dependencies:
+        primer3-py: ">=2.0"
+    command:
+      - "python"
+      - "{tool_dir}/design_primers.py"
+      - "--in"
+      - "{inputs.template_dna}"
+      - "--table-out"
+      - "{outputs.primer_pairs}"
+      - "--fasta-out"
+      - "{outputs.primers_fasta}"
+      - "--summary-out"
+      - "{outputs.design_summary}"
+      - "--target-start={params.target_start}"
+      - "--target-end={params.target_end}"
+      - "--target-tm={params.target_tm}"
+      - "--min-len={params.min_primer_len}"
+      - "--max-len={params.max_primer_len}"
+      - "--max-pairs={params.max_pairs}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.1
+        recommended: 0.25
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 110
+      db_size_gb: 0
+license: GPL-2.0-only

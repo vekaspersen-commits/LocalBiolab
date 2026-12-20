@@ -1,0 +1,109 @@
+schema_version: "1.0"
+id: prodigal-orf-predict
+name: Prodigal Prokaryotic Gene Predictor
+version: "2.6.3"
+category: genomics-ngs
+description:
+  summary: Runs Prodigal ab-initio gene prediction on bacterial/archaeal genomes, metagenomic contigs, or plasmids to call protein-coding ORFs, translation starts, and GC% statistics.
+  when_to_use: Use when you have an assembled contig, phage, or bacterial genome FASTA and want predicted protein sequences for downstream annotation, HMMER, or structure prediction.
+  citation: "Hyatt et al., BMC Bioinformatics 2010 (Prodigal)"
+  docs_url: "https://github.com/hyattpd/Prodigal"
+ports:
+  inputs:
+    - name: genome_fasta
+      label: Contig or Genome DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: predicted_proteins
+      label: Predicted Proteins (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: predicted_proteins.faa
+    - name: predicted_genes
+      label: Predicted Coding DNA (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+      filename: predicted_genes.fna
+    - name: orf_table
+      label: Predicted ORFs & Start Motifs (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: predicted_orfs.tsv
+    - name: orf_plot
+      label: ORF Length & GC Distribution (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: orf_length_gc.png
+    - name: summary_report
+      label: Prodigal Prediction Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: prodigal_summary.json
+parameters:
+  - name: mode
+    label: Prodigal Training Mode
+    type: enum
+    default: "meta"
+    options: ["meta", "single"]
+    help: "'meta' uses pre-trained prokaryotic models (works on short plasmids and contigs); 'single' trains on the input genome (>= 20 kb)."
+  - name: translation_table
+    label: NCBI Genetic Code Table
+    type: integer
+    default: 11
+    min: 1
+    max: 25
+    help: Genetic code (11 = standard bacteria/archaea/plant plastids; 4 = Mycoplasma/Spiroplasma; 1 = standard eukaryotic)."
+  - name: closed_ends
+    label: Disallow Partial Edge Genes
+    type: boolean
+    default: false
+    help: Require both start and stop codons inside the contig (recommended for complete circular plasmids).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        prodigal: ">=2.6"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/run_prodigal.py"
+      - "--input"
+      - "{inputs.genome_fasta}"
+      - "--proteins-out"
+      - "{outputs.predicted_proteins}"
+      - "--genes-out"
+      - "{outputs.predicted_genes}"
+      - "--table-out"
+      - "{outputs.orf_table}"
+      - "--plot-out"
+      - "{outputs.orf_plot}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--mode={params.mode}"
+      - "--table={params.translation_table}"
+      - "--closed-ends={params.closed_ends}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 165
+      db_size_gb: 0
+license: GPL-3.0-or-later

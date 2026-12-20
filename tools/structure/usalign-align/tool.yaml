@@ -1,0 +1,105 @@
+schema_version: "1.0"
+id: usalign-align
+name: US-align 3D Structure Alignment
+version: "20241201"
+category: structure
+description:
+  summary: Performs universal sequence-independent 3D structural alignment of proteins, RNAs, or multimeric complexes using US-align and reports TM-score, RMSD, and structural sequence alignment.
+  when_to_use: Use to superpose two homologous or predicted 3D structures (monomers, oligomers, or protein-RNA complexes) even when sequence identity is low, and inspect TM-score (>0.5 means same fold).
+  citation: "Zhang et al., Nature Methods 2022 (US-align)"
+  docs_url: "https://zhanggroup.org/US-align/"
+ports:
+  inputs:
+    - name: mobile_structure
+      label: Mobile Structure to Superpose (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+    - name: reference_structure
+      label: Reference Target Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: aligned_pdb
+      label: Superposed Mobile Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: usalign_superposed.pdb
+    - name: alignment_fasta
+      label: Structural Sequence Alignment (MSA FASTA)
+      type: alignment.msa.fasta
+      cardinality: multi
+      required: true
+      filename: usalign_alignment.fasta
+    - name: metrics_table
+      label: Structural Alignment Metrics (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: usalign_metrics.tsv
+    - name: summary_report
+      label: Alignment Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: usalign_summary.json
+parameters:
+  - name: mol_type
+    label: Molecule Type (-mol)
+    type: enum
+    default: "auto"
+    options: ["auto", "prot", "RNA"]
+    help: Polymer type for alignment ('auto' detects protein vs nucleic acid automatically).
+  - name: multimer_mode
+    label: Complex / Oligomer Mode (-mm)
+    type: enum
+    default: "monomer"
+    options: ["monomer", "multimer"]
+    help: Choose 'multimer' to align multi-chain protein complexes across all chains jointly instead of a single chain.
+  - name: fast_mode
+    label: Fast Approximation (-fast)
+    type: boolean
+    default: false
+    help: Enable fast heuristic alignment for very large complexes (slight accuracy trade-off).
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        usalign: ">=20240101"
+    command:
+      - "python"
+      - "{tool_dir}/run_usalign.py"
+      - "--mobile"
+      - "{inputs.mobile_structure}"
+      - "--reference"
+      - "{inputs.reference_structure}"
+      - "--pdb-out"
+      - "{outputs.aligned_pdb}"
+      - "--fasta-out"
+      - "{outputs.alignment_fasta}"
+      - "--table-out"
+      - "{outputs.metrics_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--mol-type={params.mol_type}"
+      - "--multimer-mode={params.multimer_mode}"
+      - "--fast={params.fast_mode}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 65
+      db_size_gb: 0
+license: Custom Permissive (US-align Disclaimer)

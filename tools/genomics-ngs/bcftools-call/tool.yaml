@@ -1,0 +1,109 @@
+schema_version: "1.0"
+id: bcftools-call
+name: BCFtools Variant Calling
+version: "1.25"
+category: genomics-ngs
+description:
+  summary: Calls SNPs and indels from coordinate-sorted BAM alignments against a DNA reference FASTA using BCFtools mpileup, call, and quality filtering.
+  when_to_use: Use after Samtools BAM sorting to detect genetic variants (VCF) and inspect a tabular summary of mutations, allele frequencies, and read depth.
+  citation: "Danecek et al., GigaScience 2021 (SAMtools/BCFtools)"
+  docs_url: "https://samtools.github.io/bcftools/"
+ports:
+  inputs:
+    - name: reference
+      label: Reference Genome Sequence (DNA FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+    - name: alignment_bam
+      label: Coordinate-Sorted Alignment (BAM)
+      type: reads.bam
+      cardinality: single
+      required: true
+  outputs:
+    - name: variants_vcf
+      label: Filtered Variant Calls (VCF)
+      type: variants.vcf
+      cardinality: single
+      required: true
+      filename: called_variants.vcf
+    - name: variants_table
+      label: Variant Calls Table (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: variants_table.tsv
+    - name: summary_report
+      label: Variant Calling Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: bcftools_summary.json
+parameters:
+  - name: ploidy
+    label: Sample Ploidy
+    type: enum
+    default: "2"
+    options: ["2", "1"]
+    help: Choose '2' for diploid organisms (human, yeast, plants) or '1' for haploid microbes, plasmids, and viral genomes.
+  - name: min_qual
+    label: Minimum Variant QUAL Score
+    type: number
+    default: 20.0
+    min: 0.0
+    max: 1000.0
+    help: Keep only variants with Phred-scaled variant quality >= this threshold (Q20 = 99% call confidence).
+  - name: min_depth
+    label: Minimum Read Depth (DP)
+    type: integer
+    default: 5
+    min: 1
+    max: 500
+    help: Require at least this many covering reads at a site to report a variant call.
+  - name: call_method
+    label: Calling Model
+    type: enum
+    default: "multiallelic"
+    options: ["multiallelic", "consensus"]
+    help: "'multiallelic' (-m) supports multi-allelic sites and rare variants (standard); 'consensus' (-c) uses the older consensus caller."
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        bcftools: ">=1.19"
+        samtools: ">=1.19"
+    command:
+      - "python"
+      - "{tool_dir}/run_bcftools.py"
+      - "--reference"
+      - "{inputs.reference}"
+      - "--bam"
+      - "{inputs.alignment_bam}"
+      - "--vcf-out"
+      - "{outputs.variants_vcf}"
+      - "--table-out"
+      - "{outputs.variants_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--ploidy={params.ploidy}"
+      - "--min-qual={params.min_qual}"
+      - "--min-depth={params.min_depth}"
+      - "--call-method={params.call_method}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 0.5
+        recommended: 4.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 95
+      db_size_gb: 0
+license: MIT OR GPL-3.0-or-later

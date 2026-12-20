@@ -1,0 +1,98 @@
+schema_version: "1.0"
+id: dna-translate
+name: DNA to Protein ORF Translator (SeqKit)
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Finds Open Reading Frames (ORFs) across up to 6 reading frames (forward + reverse strand) or translates frame +1 directly from DNA/mRNA into protein FASTA sequences using SeqKit.
+  when_to_use: Use after fetching a nucleotide gene, mRNA, or plasmid sequence to extract its encoded protein amino-acid sequence for folding, homology search, or protein engineering. Powered by SeqKit (MIT).
+  citation: "Shen et al., PLoS ONE 2016 / iMeta 2024 (SeqKit); NCBI Genetic Code Tables (1, 2, 11)"
+  docs_url: "https://bioinf.shenwei.me/seqkit/"
+ports:
+  inputs:
+    - name: dna_sequences
+      label: Input DNA / mRNA Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: protein_fasta
+      label: Translated Protein Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: single
+      required: true
+      filename: translated_proteins.fasta
+    - name: orf_table
+      label: Detected Open Reading Frames (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: orf_table.tsv
+    - name: summary_report
+      label: Translation Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: translation_summary.json
+parameters:
+  - name: mode
+    label: Translation Mode
+    type: enum
+    default: "longest_orf"
+    options: ["longest_orf", "all_orfs", "frame1_direct"]
+    help: "'longest_orf' picks the longest ATG..STOP open reading frame per input sequence; 'all_orfs' exports every ORF >= Min AA Length; 'frame1_direct' translates the full input sequence from position 1."
+  - name: genetic_code
+    label: Genetic Code Table
+    type: enum
+    default: "standard"
+    options: ["standard", "bacterial", "vertebrate_mito"]
+    help: Standard eukaryotic/viral (table 1), Bacterial/Archaea/Plastid (table 11), or Vertebrate Mitochondrial (table 2).
+  - name: min_aa_length
+    label: Minimum ORF Protein Length (aa)
+    type: integer
+    default: 30
+    min: 5
+    max: 5000
+    help: Minimum amino-acid length to keep when scanning ORFs (ignored in frame1_direct mode).
+  - name: include_reverse_strand
+    label: Scan Reverse Complement Strand (-)
+    type: boolean
+    default: true
+    help: Search frames -1, -2, -3 on the reverse complement strand as well as +1, +2, +3 on the forward strand.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        seqkit: ">=2.8"
+    command:
+      - "python"
+      - "{tool_dir}/translate.py"
+      - "--in"
+      - "{inputs.dna_sequences}"
+      - "--protein-out"
+      - "{outputs.protein_fasta}"
+      - "--table-out"
+      - "{outputs.orf_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--mode={params.mode}"
+      - "--genetic-code={params.genetic_code}"
+      - "--min-aa={params.min_aa_length}"
+      - "--reverse-strand={params.include_reverse_strand}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.1
+        recommended: 0.25
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 110
+      db_size_gb: 0
+license: MIT

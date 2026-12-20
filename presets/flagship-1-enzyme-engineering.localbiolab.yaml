@@ -1,0 +1,287 @@
+schema_version: "1.0"
+metadata:
+  name: "1. Enzyme Engineering: Evolution-Guided Stabilization & Cloning (1LYZ)"
+  description: "End-to-end enzyme engineering on hen egg-white lysozyme (1LYZ): repair & relax the crystal structure (PDBFixer -> OpenMM), map active-site ionizable pKa shifts (PROPKA3), gather & cluster homologs (jackhmmer -> CD-HIT -> MAFFT -> trimAl), compute Shannon conservation & mfDCA 3D couplings, scan stabilizing mutations protecting conserved/coevolving sites (ThermoMPNN), and design site-directed mutagenesis primers, PCR amplicons, Gibson cloning construct, plasmid map, and restriction QC gel."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: fetch_enzyme
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "1LYZ"
+      structure_format: "cif"
+      chain_index: 1
+  - id: repair_structure
+    tool_id: pdbfixer-prep
+    mode: local
+    parameters:
+      ph: 7.0
+      remove_heterogens: "remove_all"
+      add_missing_residues: true
+      add_missing_atoms: true
+      add_hydrogens: true
+      replace_nonstandard: true
+      keep_chains: "A"
+  - id: relax_structure
+    tool_id: openmm-relax
+    mode: local
+    cpu_cores: 4
+    parameters:
+      forcefield: "amber14-all.xml"
+      solvent_model: "implicit_gbn2"
+      max_iterations: 200
+      md_steps: 0
+      temperature_k: 300.0
+      platform: "CUDA"
+  - id: predict_pka
+    tool_id: propka-pka
+    mode: local
+    parameters:
+      target_ph: 7.0
+      shift_alert_units: 1.5
+  - id: find_homologs
+    tool_id: jackhmmer
+    mode: online
+    parameters:
+      database: "uniprot"
+      evalue: 0.001
+      inc_evalue: 0.001
+      iterations: 1
+  - id: cluster_homologs
+    tool_id: cd-hit
+    mode: local
+    cpu_cores: 4
+    parameters:
+      identity_threshold: 0.9
+      min_coverage_short: 0.8
+      min_coverage_long: 0.0
+      memory_mb: 4000
+  - id: align_family
+    tool_id: mafft-align
+    mode: local
+    cpu_cores: 4
+    parameters:
+      strategy: "--auto"
+      maxiterate: 1000
+  - id: trim_alignment
+    tool_id: trimal-trim
+    mode: local
+    parameters:
+      mode: "-automated1"
+      trim_to_reference: true
+      reference_id: ""
+  - id: calc_conservation
+    tool_id: shannon-entropy
+    mode: local
+    parameters:
+      reweight_threshold: 0.8
+      conserved_cutoff: 0.72
+      max_gap_warning: 0.5
+  - id: calc_coevolution
+    tool_id: dca-coevolution
+    mode: local
+    cpu_cores: 4
+    parameters:
+      pseudocount: 0.5
+      reweight_threshold: 0.8
+      min_seq_separation: 5
+      top_pairs: 500
+      max_gap_fraction: 0.5
+      colormap: "viridis"
+      pdb_contact_cutoff: 8.0
+      contact_distance_type: "heavy_atom"
+  - id: scan_stability_ddg
+    tool_id: thermompnn
+    mode: local
+    pause_after: true
+    parameters:
+      chain: "A"
+      stabilizing_cutoff: -0.5
+      device: "cuda"
+      shannon_max_bits: 1.0
+      dca_min_score: 0.85
+      pocket_max_distance: 4.5
+      max_mutations: 5
+  - id: optimize_codons
+    tool_id: codon-optimize
+    mode: local
+    parameters:
+      host_organism: "e_coli_k12"
+      avoid_biobrick_sites: true
+      avoid_golden_gate: true
+      add_stop_codon: true
+  - id: design_sdm_primers
+    tool_id: mutagenesis-primer-design
+    mode: local
+    parameters:
+      mutations: ""
+      max_mutations: 5
+      protocol: "q5_back_to_back"
+      host_organism: "e_coli"
+      target_tm_c: 62.0
+  - id: design_pcr_primers
+    tool_id: primer-design
+    mode: local
+    parameters:
+      target_start: 1
+      target_end: 0
+      target_tm: 60.0
+      min_primer_len: 18
+      max_primer_len: 26
+      max_pairs: 5
+  - id: verify_amplicon
+    tool_id: insilico-pcr
+    mode: local
+    parameters:
+      max_mismatches: 1
+      min_amplicon_bp: 50
+      max_amplicon_bp: 5000
+      circular_template: false
+  - id: import_vector
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_vector.fasta"
+      auto_detect_type: true
+      file_type: "dna_fasta"
+  - id: assemble_plasmid
+    tool_id: plasmid-assemble
+    mode: local
+    parameters:
+      method: "gibson"
+      cut_enzyme: "EcoRI"
+      overlap_bp: 25
+      vector_name: "pLocalBiolab_T7"
+      insert_name: "Lysozyme_Stabilized"
+  - id: draw_plasmid_map
+    tool_id: plasmid-map
+    mode: local
+    parameters:
+      plasmid_title: "pLocalBiolab_1LYZ_Stabilized"
+      min_orf_aa: 80
+      enzymes: "EcoRI, BamHI, HindIII, PstI, XhoI"
+      show_cut_sites: true
+  - id: digest_qc_gel
+    tool_id: restriction-digest
+    mode: local
+    parameters:
+      enzymes: "EcoRI, BamHI, HindIII, PstI"
+      topology: "circular"
+      gel_percent: 1.0
+edges:
+  - from_node: fetch_enzyme
+    from_port: structure
+    to_node: repair_structure
+    to_port: structure
+  - from_node: repair_structure
+    from_port: fixed_pdb
+    to_node: relax_structure
+    to_port: structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: predict_pka
+    to_port: structure
+  - from_node: fetch_enzyme
+    from_port: sequence
+    to_node: find_homologs
+    to_port: query
+  - from_node: find_homologs
+    from_port: hits_fasta
+    to_node: cluster_homologs
+    to_port: sequences
+  - from_node: cluster_homologs
+    from_port: clustered_fasta
+    to_node: align_family
+    to_port: sequences
+  - from_node: align_family
+    from_port: alignment
+    to_node: trim_alignment
+    to_port: alignment
+  - from_node: fetch_enzyme
+    from_port: sequence
+    to_node: trim_alignment
+    to_port: reference_sequence
+  - from_node: trim_alignment
+    from_port: trimmed_alignment
+    to_node: calc_conservation
+    to_port: alignment
+  - from_node: trim_alignment
+    from_port: trimmed_alignment
+    to_node: calc_coevolution
+    to_port: alignment
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: calc_coevolution
+    to_port: reference_structure
+  - from_node: relax_structure
+    from_port: relaxed_pdb
+    to_node: scan_stability_ddg
+    to_port: structure
+  - from_node: calc_conservation
+    from_port: conservation_table
+    to_node: scan_stability_ddg
+    to_port: shannon_conservation
+  - from_node: calc_coevolution
+    from_port: dca_couplings
+    to_node: scan_stability_ddg
+    to_port: dca_table
+  - from_node: fetch_enzyme
+    from_port: sequence
+    to_node: optimize_codons
+    to_port: input_sequence
+  - from_node: optimize_codons
+    from_port: optimized_dna
+    to_node: design_sdm_primers
+    to_port: dna_sequence
+  - from_node: scan_stability_ddg
+    from_port: ddg_table
+    to_node: design_sdm_primers
+    to_port: mutation_table
+  - from_node: optimize_codons
+    from_port: optimized_dna
+    to_node: design_pcr_primers
+    to_port: template_dna
+  - from_node: optimize_codons
+    from_port: optimized_dna
+    to_node: verify_amplicon
+    to_port: template_dna
+  - from_node: design_pcr_primers
+    from_port: primers_fasta
+    to_node: verify_amplicon
+    to_port: primers_fasta
+  - from_node: import_vector
+    from_port: imported_file
+    to_node: assemble_plasmid
+    to_port: vector_dna
+  - from_node: verify_amplicon
+    from_port: amplicons_fasta
+    to_node: assemble_plasmid
+    to_port: insert_dna
+  - from_node: assemble_plasmid
+    from_port: assembled_genbank
+    to_node: draw_plasmid_map
+    to_port: plasmid_sequence
+  - from_node: assemble_plasmid
+    from_port: assembled_fasta
+    to_node: digest_qc_gel
+    to_port: dna_sequence
+layout:
+  fetch_enzyme: { x: 80, y: 80 }
+  repair_structure: { x: 362, y: 80 }
+  relax_structure: { x: 644, y: 80 }
+  predict_pka: { x: 926, y: 80 }
+  find_homologs: { x: 362, y: 368 }
+  cluster_homologs: { x: 644, y: 740 }
+  align_family: { x: 926, y: 864 }
+  trim_alignment: { x: 1208, y: 80 }
+  calc_conservation: { x: 1490, y: 80 }
+  calc_coevolution: { x: 1490, y: 914 }
+  scan_stability_ddg: { x: 1772, y: 80 }
+  optimize_codons: { x: 362, y: 698 }
+  design_sdm_primers: { x: 2054, y: 80 }
+  design_pcr_primers: { x: 644, y: 410 }
+  verify_amplicon: { x: 926, y: 460 }
+  import_vector: { x: 80, y: 294 }
+  assemble_plasmid: { x: 1208, y: 368 }
+  draw_plasmid_map: { x: 1490, y: 542 }
+  digest_qc_gel: { x: 1490, y: 1434 }

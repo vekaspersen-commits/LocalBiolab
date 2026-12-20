@@ -1,0 +1,136 @@
+schema_version: "1.0"
+id: openfold3
+name: OpenFold3 Structure Prediction
+version: "0.1.0"
+category: structure
+description:
+  summary: Predicts 3D atomic structures of proteins and protein-ligand complexes from amino-acid FASTA sequences using OpenFold3 diffusion modeling.
+  when_to_use: Use when no experimental crystal structure exists on RCSB PDB and you need an AlphaFold3-class predicted 3D model for docking, pocket finding, or design.
+  citation: "Ahdritz et al., Nature Methods 2024 / OpenFold Consortium (OpenFold3)"
+  docs_url: "https://github.com/aqlaboratory/openfold-3"
+ports:
+  inputs:
+    - name: sequence
+      label: Target Protein Chain(s) (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+    - name: precomputed_msa
+      label: Precomputed Local MSA (Optional FASTA/A3M/STO)
+      type: alignment.any
+      cardinality: multi
+      required: false
+  outputs:
+    - name: predicted_cif
+      label: Predicted Structure (mmCIF)
+      type: structure.mmcif
+      cardinality: single
+      required: true
+      filename: predicted_structure.cif
+    - name: predicted_pdb
+      label: Predicted Structure (PDB)
+      type: structure.pdb
+      cardinality: single
+      required: true
+      filename: predicted_structure.pdb
+    - name: confidence_report
+      label: Confidence & Folding Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: openfold3_confidence.json
+parameters:
+  - name: use_msa_server
+    label: Query ColabFold MSA Server
+    type: boolean
+    default: true
+    help: Automatically fetch evolutionary MSAs via the public ColabFold MSA server (automatically disabled when a Precomputed Local MSA is wired).
+  - name: use_templates
+    label: Use Structural Templates
+    type: boolean
+    default: false
+    help: Include experimental PDB structural templates if available (requires local template database).
+  - name: num_diffusion_samples
+    label: Diffusion Samples per Seed
+    type: integer
+    default: 1
+    min: 1
+    max: 10
+    help: Number of diffusion structure samples generated per model seed; higher counts improve ranking selection at extra GPU cost.
+  - name: num_model_seeds
+    label: Model Seeds
+    type: integer
+    default: 1
+    min: 1
+    max: 5
+    help: Independent random seeds evaluated by OpenFold3.
+  - name: ligand_smiles
+    label: Optional Co-Fold Ligand (SMILES)
+    type: string
+    default: ""
+    help: Optional small-molecule SMILES string to co-fold as an additional ligand chain alongside the protein sequence(s).
+  - name: checkpoint_path
+    label: Custom Checkpoint Path (Optional .pt)
+    type: string
+    default: ""
+    help: Optional local path to an OpenFold3 .pt checkpoint file; leave blank to use $OPENFOLD_CACHE weights downloaded on first setup.
+  - name: memory_mode
+    label: Memory & Offload Mode
+    type: enum
+    default: "low_mem_gpu"
+    options: ["low_mem_gpu", "standard_gpu", "cpu_ram_only"]
+    help: "low_mem_gpu uses OpenFold3's low_mem preset, 16-mixed precision, and CPU RAM offloading to fit larger proteins on 12-24 GB GPUs; cpu_ram_only runs in system RAM when GPU VRAM is insufficient."
+  - name: multi_record_mode
+    label: Multi-Sequence FASTA Mode
+    type: enum
+    default: "auto"
+    options: ["auto", "top_design", "multimer"]
+    help: "'auto' selects the single best candidate when wired from ProteinMPNN/LigandMPNN/AntiFold (instead of folding 8+ variants as one giant complex), while keeping multi-chain complexes intact."
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      cuda: true
+      dependencies:
+        python: "3.12.*"
+        biopython: ">=1.84"
+        pyyaml: ">=6.0"
+      pypi_dependencies:
+        openfold3: "*"
+    command:
+      - "python"
+      - "{tool_dir}/predict.py"
+      - "--fasta"
+      - "{inputs.sequence}"
+      - "--precomputed-msa={inputs.precomputed_msa}"
+      - "--cif-out"
+      - "{outputs.predicted_cif}"
+      - "--pdb-out"
+      - "{outputs.predicted_pdb}"
+      - "--report-out"
+      - "{outputs.confidence_report}"
+      - "--use-msa-server={params.use_msa_server}"
+      - "--use-templates={params.use_templates}"
+      - "--diffusion-samples={params.num_diffusion_samples}"
+      - "--model-seeds={params.num_model_seeds}"
+      - "--ligand-smiles={params.ligand_smiles}"
+      - "--checkpoint-path={params.checkpoint_path}"
+      - "--memory-mode={params.memory_mode}"
+      - "--multi-record-mode={params.multi_record_mode}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 4
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 16.0
+        recommended: 32.0
+      gpu:
+        mode: optional
+        vram_gb: 12.0
+      env_size_mb: 6500
+      db_size_gb: 4.5
+license: Apache-2.0
+upstream_constraints: Uses 12-24+ GB CUDA VRAM with low_mem CPU RAM offloading (~32 GB VRAM recommended for large multi-chain complexes), or high-RAM CPU execution.

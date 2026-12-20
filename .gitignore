@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Rust / Cargo
+desktop/target/
+installer/launcher/target/
+**/*.rs.bk
+
+# Installer build outputs & staged payloads
+installer/stage/
+installer/dist/*.exe
+installer/assets/*.ico
+installer/assets/*.bmp
+installer/tool_sections.nsh
+
+# Local runtime state & benchmark outputs
+runs/
+cache/
+tmp/
+github_upload/
+add/
+
+# Project planning, knowledge base & agent config (dev-only)
+knowledge/
+docs/superpowers/
+.agents/
+.codex/
+.impeccable/
+AGENTS.md
+DESIGN.md
+PRODUCT.md
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

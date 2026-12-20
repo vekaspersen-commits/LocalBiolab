@@ -1,0 +1,138 @@
+schema_version: "1.0"
+id: foldseek-search
+name: Foldseek Fast Structure Search
+version: "10.941cd33"
+category: structure
+description:
+  summary: Searches a 3D protein structure against massive structure databases (AlphaFoldDB, PDB, ESMAtlas) or a local target structure at extreme speed using Foldseek 3Di structural alphabet.
+  when_to_use: Use after predicting a novel protein structure (e.g. OpenFold3) or fetching a PDB to discover distant structural homologs that sequence search misses.
+  citation: "van Kempen et al., Nature Biotechnology 2024 (Foldseek)"
+  docs_url: "https://github.com/steineggerlab/foldseek"
+ports:
+  inputs:
+    - name: query_structure
+      label: Query 3D Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+    - name: target_structure
+      label: Optional Local Target Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: hits_table
+      label: Structural Homolog Hits (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: foldseek_hits.tsv
+    - name: summary_report
+      label: Foldseek Search Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: foldseek_summary.json
+parameters:
+  - name: database
+    label: Online Search Database
+    type: enum
+    default: "afdb50"
+    options: ["afdb50", "afdb-swissprot", "pdb100", "afdb-proteome", "mgnify_esm30"]
+    help: Target database queried in Online mode (afdb50 searches clustered AlphaFoldDB; pdb100 searches experimental PDB structures).
+  - name: search_mode
+    label: Alignment Scoring Mode
+    type: enum
+    default: "3diaa"
+    options: ["3diaa", "tmalign"]
+    help: 3diaa combines 3Di structural states with amino acids (fastest); tmalign refines hits with full TM-score geometry.
+  - name: evalue
+    label: Max E-value Cutoff
+    type: number
+    default: 0.001
+    min: 0.0
+    max: 100.0
+    help: Maximum E-value threshold for reporting local Foldseek hits (smaller values are stricter).
+  - name: max_hits
+    label: Max Hits Returned
+    type: integer
+    default: 100
+    min: 1
+    max: 5000
+    help: Maximum number of top structural hits written to the output table.
+  - name: local_db_path
+    label: Local Foldseek Database Path (Local mode without Target)
+    type: string
+    default: ""
+    help: Optional path to a prebuilt local Foldseek database when running in Local mode without wiring a single Target Structure.
+  - name: poll_interval_s
+    label: Online Poll Interval (seconds)
+    type: integer
+    default: 5
+    min: 1
+    max: 60
+    help: Seconds between status checks while the Foldseek web server processes the search.
+  - name: timeout_s
+    label: Online Timeout (seconds)
+    type: integer
+    default: 600
+    min: 30
+    max: 3600
+    help: Maximum seconds to wait for the Online Foldseek search job to complete.
+backends:
+  online:
+    provider: Foldseek Public Web Server (search.foldseek.com)
+    adapter: adapter.py
+    network_required: true
+    limits: Public API rate limits apply; single query structure per job.
+    privacy_note: Uploads the query 3D structure to search.foldseek.com servers.
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.5
+        recommended: 1.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 0
+      db_size_gb: 0
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        foldseek: ">=9"
+    command:
+      - "python"
+      - "{tool_dir}/run_local.py"
+      - "--query"
+      - "{inputs.query_structure}"
+      - "--target={inputs.target_structure}"
+      - "--local-db={params.local_db_path}"
+      - "--search-mode={params.search_mode}"
+      - "--evalue={params.evalue}"
+      - "--max-hits={params.max_hits}"
+      - "--threads={resources.cpu_cores}"
+      - "--table-out"
+      - "{outputs.hits_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 8
+        supports_multithreading: true
+      ram_gb:
+        min: 2.0
+        recommended: 16.0
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 140
+      db_size_gb: 50
+license: GPL-3.0-or-later
+upstream_constraints: Online mode uses search.foldseek.com; Local mode searches either a wired Target Structure or a user-supplied Foldseek database.

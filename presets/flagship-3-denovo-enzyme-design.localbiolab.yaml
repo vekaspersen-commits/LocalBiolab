@@ -1,0 +1,125 @@
+schema_version: "1.0"
+metadata:
+  name: "3. De Novo Enzyme Design: All-Atom Pocket to Predicted Kinetics"
+  description: "Generative de novo small-molecule enzyme pocket workflow: fetch ligand-bound complex (7V11, ligand OQO), generate de novo all-atom pockets with RFdiffusion3 (RFD3), design pocket sequences with LigandMPNN, refold the enzyme-substrate complex with Boltz-2, verify scRMSD/scTM self-consistency (structure-rmsd) and theozyme active-site geometry (enzyme-active-site-qc), and predict turnover & Michaelis constants (CataPro kcat, Km)."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: fetch_ligand_complex
+    tool_id: rcsb-pdb-fetch
+    mode: online
+    parameters:
+      pdb_id: "7V11"
+      structure_format: "pdb"
+      chain_index: 1
+  - id: build_substrate
+    tool_id: smiles-ligand
+    mode: local
+    parameters:
+      smiles: "CC(=O)Nc1ccc(O)cc1"
+      ligand_name: "Substrate"
+      ph: 7.4
+      conformer_quality: "med"
+  - id: generate_pocket
+    tool_id: rfdiffusion3
+    mode: local
+    cpu_cores: 4
+    pause_after: true
+    parameters:
+      contigs: "120-120"
+      ligand_resname: "OQO"
+      num_designs: 2
+      diffusion_steps: 50
+      compute_device: "gpu"
+  - id: design_pocket_seqs
+    tool_id: ligandmpnn
+    mode: local
+    cpu_cores: 4
+    parameters:
+      design_scope: "auto_ligand_pocket"
+      pocket_radius_angstrom: 6.0
+      num_designs: 8
+      sampling_temp: 0.1
+      pack_side_chains: true
+      seed: 42
+  - id: cofold_complex
+    tool_id: boltz-cofold
+    mode: local
+    parameters:
+      ligand_smiles: "CC(=O)Nc1ccc(O)cc1"
+      predict_affinity: true
+      use_msa_server: true
+      diffusion_samples: 1
+      recycling_steps: 3
+      compute_device: "gpu"
+  - id: rank_self_consistency
+    tool_id: structure-rmsd
+    mode: local
+    parameters:
+      ref_chain: "A"
+      mobile_chain: "A"
+      scrmsd_pass_a: 2.0
+      plddt_pass: 80.0
+      motif_residues: ""
+  - id: check_active_site_qc
+    tool_id: enzyme-active-site-qc
+    mode: local
+    parameters:
+      catalytic_residues: ""
+      shell_radius_a: 5.0
+      clash_cutoff_a: 2.2
+      ideal_hbond_max_a: 3.5
+  - id: predict_kinetics
+    tool_id: catapro-kinetics
+    mode: local
+    cpu_cores: 4
+    parameters:
+      substrate_smiles: ""
+      substrate_name: "Model Amide Substrate"
+      sequence_type: "wild"
+      compute_device: "gpu"
+edges:
+  - from_node: fetch_ligand_complex
+    from_port: structure
+    to_node: generate_pocket
+    to_port: input_structure
+  - from_node: generate_pocket
+    from_port: best_design_pdb
+    to_node: design_pocket_seqs
+    to_port: structure
+  - from_node: design_pocket_seqs
+    from_port: designed_sequences
+    to_node: cofold_complex
+    to_port: sequence
+  - from_node: generate_pocket
+    from_port: best_design_pdb
+    to_node: rank_self_consistency
+    to_port: reference_structure
+  - from_node: cofold_complex
+    from_port: predicted_pdb
+    to_node: rank_self_consistency
+    to_port: mobile_structure
+  - from_node: cofold_complex
+    from_port: predicted_pdb
+    to_node: check_active_site_qc
+    to_port: complex_structure
+  - from_node: build_substrate
+    from_port: ligand_sdf
+    to_node: check_active_site_qc
+    to_port: ligand_structure
+  - from_node: design_pocket_seqs
+    from_port: designed_sequences
+    to_node: predict_kinetics
+    to_port: protein_fasta
+  - from_node: build_substrate
+    from_port: ligand_sdf
+    to_node: predict_kinetics
+    to_port: ligand_file
+layout:
+  fetch_ligand_complex: { x: 80, y: 80 }
+  build_substrate: { x: 80, y: 294 }
+  generate_pocket: { x: 362, y: 80 }
+  design_pocket_seqs: { x: 644, y: 80 }
+  cofold_complex: { x: 926, y: 80 }
+  rank_self_consistency: { x: 1208, y: 80 }
+  check_active_site_qc: { x: 1208, y: 618 }
+  predict_kinetics: { x: 926, y: 410 }

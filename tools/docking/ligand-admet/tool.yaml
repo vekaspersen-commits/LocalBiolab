@@ -1,0 +1,82 @@
+schema_version: "1.0"
+id: ligand-admet
+name: Ligand ADMET & Druglikeness Filter
+version: "1.0.0"
+category: docking
+description:
+  summary: Calculates drug-likeness and medicinal chemistry descriptors (Lipinski Rule-of-5, Veber oral bioavailability, QED score, TPSA, cLogP, MW, HBD/HBA) plus PAINS structural alerts and a 2D ligand card PNG.
+  when_to_use: Use alongside SMILES Ligand Input or docking workflows to check whether a small molecule has good druglikeness, membrane permeability (TPSA/LogP), or reactive PAINS assay-interference alerts.
+  citation: "Lipinski et al., Adv. Drug Deliv. Rev. 1997; Bickerton et al., Nat. Chem. 2012 (QED); RDKit"
+  docs_url: "https://www.rdkit.org/docs/source/rdkit.Chem.QED.html"
+ports:
+  inputs:
+    - name: ligand_file
+      label: Input Ligand Structure (Optional .sdf / .mol2 / .pdbqt)
+      type: ligand.any
+      cardinality: single
+      required: false
+  outputs:
+    - name: admet_table
+      label: ADMET & Lipinski Scorecard (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: ligand_admet.tsv
+    - name: molecule_card
+      label: 2D Ligand & ADMET Summary Card (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: ligand_admet_card.png
+    - name: summary_report
+      label: Full ADMET Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: ligand_admet_summary.json
+parameters:
+  - name: smiles
+    label: SMILES String (Used if no Ligand File wired)
+    type: string
+    default: "CC(=O)Oc1ccccc1C(=O)O"
+    help: SMILES notation of the small molecule to evaluate (ignored when a Ligand Structure file is wired).
+  - name: ligand_name
+    label: Ligand Display Name
+    type: string
+    default: "Aspirin"
+    help: Human-readable molecule name printed on the scorecard table and 2D structure image.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        rdkit: ">=2023.9"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/admet.py"
+      - "--ligand={inputs.ligand_file}"
+      - "--smiles={params.smiles}"
+      - "--name={params.ligand_name}"
+      - "--table-out"
+      - "{outputs.admet_table}"
+      - "--plot-out"
+      - "{outputs.molecule_card}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 350
+      db_size_gb: 0
+license: GPL-3.0-or-later

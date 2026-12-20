@@ -1,0 +1,86 @@
+schema_version: "1.0"
+id: dna-revcomp
+name: DNA Reverse Complement & GC Profile (SeqKit)
+version: "1.1.0"
+category: dna-cloning
+description:
+  summary: Computes reverse complement, complement, or reverse DNA sequences using SeqKit along with GC%, approximate melting temperature (Tm), and a sliding-window GC profile chart.
+  when_to_use: Use when working with cloning inserts, plasmids, PCR templates, or reverse-strand genes to flip strand orientation cleanly and inspect GC content spikes. Powered by SeqKit (MIT).
+  citation: "Shen et al., PLoS ONE 2016 / iMeta 2024 (SeqKit); IUPAC-IUBMB Nucleic Acid Notation Standard"
+  docs_url: "https://bioinf.shenwei.me/seqkit/"
+ports:
+  inputs:
+    - name: dna_sequences
+      label: Input DNA Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: multi
+      required: true
+  outputs:
+    - name: output_dna
+      label: Transformed DNA Sequences (FASTA)
+      type: sequence.dna.fasta
+      cardinality: single
+      required: true
+      filename: dna_transformed.fasta
+    - name: gc_table
+      label: Per-Sequence GC & Base Composition (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: dna_gc_summary.tsv
+    - name: gc_plot
+      label: Sliding-Window GC% Profile (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: dna_gc_profile.png
+parameters:
+  - name: operation
+    label: Sequence Operation
+    type: enum
+    default: "reverse_complement"
+    options: ["reverse_complement", "complement", "reverse", "gc_only"]
+    help: Choose 'reverse_complement' for the opposite 5'->3' strand, 'complement' or 'reverse' for single transforms, or 'gc_only' to keep the input strand unchanged while plotting GC%.
+  - name: window_size
+    label: Sliding Window Size (bp)
+    type: integer
+    default: 25
+    min: 5
+    max: 500
+    help: Window length in base pairs used to calculate the sliding GC% curve along the primary DNA sequence.
+backends:
+  local:
+    env:
+      channels: ["conda-forge", "bioconda"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        seqkit: ">=2.8"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/revcomp.py"
+      - "--in"
+      - "{inputs.dna_sequences}"
+      - "--dna-out"
+      - "{outputs.output_dna}"
+      - "--table-out"
+      - "{outputs.gc_table}"
+      - "--plot-out"
+      - "{outputs.gc_plot}"
+      - "--operation={params.operation}"
+      - "--window={params.window_size}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.2
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 190
+      db_size_gb: 0
+license: MIT

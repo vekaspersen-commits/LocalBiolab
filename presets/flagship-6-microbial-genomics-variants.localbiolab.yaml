@@ -1,0 +1,144 @@
+schema_version: "1.0"
+metadata:
+  name: "6. Microbial Genomics: NGS Variant Calling & Operon Annotation"
+  description: "End-to-end microbial genomics & annotation pipeline: trim FASTQ reads with fastp, align to reference DNA with Minimap2, filter/sort/index BAM with Samtools, call SNPs/indels with BCFtools, scan bacterial promoters/RBS/terminators & export GenBank annotations, translate coding variant impacts (missense/nonsense/synonymous), predict prokaryotic ORFs with Prodigal, and profile predicted proteins (MW, pI, solubility & topology)."
+  author: LocalBiolab Flagship Preset
+nodes:
+  - id: import_reads
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_reads.fastq"
+      auto_detect_type: true
+      file_type: "reads_fastq"
+  - id: import_ref
+    tool_id: local-file-import
+    mode: local
+    parameters:
+      file_path: "presets/sample_data/sample_ref.fasta"
+      auto_detect_type: true
+      file_type: "dna_fasta"
+  - id: qc_reads
+    tool_id: fastp-qc
+    mode: local
+    cpu_cores: 4
+    parameters:
+      qualified_quality_phred: 20
+      min_length: 30
+      cut_right: true
+      dedup: false
+  - id: map_reads
+    tool_id: minimap2-align
+    mode: local
+    cpu_cores: 4
+    parameters:
+      preset: "sr"
+      secondary: "yes"
+  - id: sort_bam
+    tool_id: samtools-bam
+    mode: local
+    cpu_cores: 4
+    parameters:
+      min_mapq: 0
+      exclude_unmapped: true
+      sort_order: "coordinate"
+  - id: call_variants
+    tool_id: bcftools-call
+    mode: local
+    cpu_cores: 4
+    pause_after: true
+    parameters:
+      ploidy: "1"
+      min_qual: 10.0
+      min_depth: 5
+      call_method: "multiallelic"
+  - id: scan_operon
+    tool_id: promoter-terminator-scan
+    mode: local
+    parameters:
+      min_promoter_score: 0.7
+      max_terminator_mfe: -6.0
+      min_orf_aa: 25
+  - id: annotate_variants
+    tool_id: variant-effect-annotate
+    mode: local
+    parameters:
+      cds_start: 0
+      cds_end: 0
+      genetic_code: "standard"
+  - id: predict_orfs
+    tool_id: prodigal-orf-predict
+    mode: local
+    parameters:
+      mode: "meta"
+      translation_table: 11
+      closed_ends: false
+  - id: profile_orf_proteins
+    tool_id: protein-props
+    mode: local
+    parameters:
+      ph: 7.4
+      hydropathy_window: 19
+      tm_hydropathy_cutoff: 1.6
+      sp_max_length: 40
+      solubility_cutoff: -1.0
+edges:
+  - from_node: import_reads
+    from_port: imported_file
+    to_node: qc_reads
+    to_port: reads
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: map_reads
+    to_port: reference
+  - from_node: qc_reads
+    from_port: trimmed_reads
+    to_node: map_reads
+    to_port: reads
+  - from_node: map_reads
+    from_port: alignment_sam
+    to_node: sort_bam
+    to_port: alignment
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: call_variants
+    to_port: reference
+  - from_node: sort_bam
+    from_port: sorted_bam
+    to_node: call_variants
+    to_port: alignment_bam
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: scan_operon
+    to_port: dna_sequence
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: annotate_variants
+    to_port: reference_dna
+  - from_node: call_variants
+    from_port: variants_vcf
+    to_node: annotate_variants
+    to_port: variants_vcf
+  - from_node: scan_operon
+    from_port: annotated_genbank
+    to_node: annotate_variants
+    to_port: genbank_annotation
+  - from_node: import_ref
+    from_port: imported_file
+    to_node: predict_orfs
+    to_port: genome_fasta
+  - from_node: predict_orfs
+    from_port: predicted_proteins
+    to_node: profile_orf_proteins
+    to_port: sequences
+layout:
+  import_reads: { x: 80, y: 80 }
+  import_ref: { x: 80, y: 294 }
+  qc_reads: { x: 362, y: 80 }
+  map_reads: { x: 644, y: 80 }
+  sort_bam: { x: 926, y: 80 }
+  call_variants: { x: 1208, y: 80 }
+  scan_operon: { x: 362, y: 410 }
+  annotate_variants: { x: 1490, y: 80 }
+  predict_orfs: { x: 362, y: 782 }
+  profile_orf_proteins: { x: 644, y: 426 }

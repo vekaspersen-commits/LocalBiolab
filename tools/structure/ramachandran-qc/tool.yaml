@@ -1,0 +1,86 @@
+schema_version: "1.0"
+id: ramachandran-qc
+name: Ramachandran & Backbone Geometry QC (MolProbity / CCTBX)
+version: "1.1.0"
+category: structure
+description:
+  summary: Validates 3D protein structure backbone geometry (PDB or mmCIF) using CCTBX/MolProbity ramalyze Top8000 contours (General, Gly, Pro, Pre-Pro, Ile/Val), checking close steric clashes and rendering a Ramachandran scatter plot.
+  when_to_use: Use on experimentally solved structures or OpenFold3 predictions before downstream docking or ThermoMPNN design to verify stereochemical quality and inspect loop outliers. Powered by CCTBX/MolProbity (BSD-3-Clause-LBNL).
+  citation: "Williams et al., Protein Science 2018 (MolProbity); Lovell et al., Proteins 2003; Grosse-Kunstleve et al., J. Appl. Cryst. 2002 (CCTBX)"
+  docs_url: "https://github.com/cctbx/cctbx_project"
+ports:
+  inputs:
+    - name: structure
+      label: Input 3D Protein Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: torsions_table
+      label: Backbone Phi/Psi/Omega Angles (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: ramachandran_torsions.tsv
+    - name: ramachandran_plot
+      label: Ramachandran Plot (PNG)
+      type: image.png
+      cardinality: single
+      required: true
+      filename: ramachandran_plot.png
+    - name: qc_summary
+      label: Structure Geometry QC Summary (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: ramachandran_summary.json
+parameters:
+  - name: chain
+    label: Target Chain ID (Empty = all chains)
+    type: string
+    default: ""
+    help: Evaluate only this chain letter, or leave empty to evaluate all protein chains in the file.
+  - name: clash_cutoff_a
+    label: Close C-alpha Clash Cutoff (A)
+    type: number
+    default: 2.2
+    min: 1.0
+    max: 3.5
+    help: Flag non-adjacent C-alpha pairs closer than this threshold (Angstroms) as severe steric clashes.
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.12.*"
+        cctbx-base: ">=2024.1"
+        numpy: ">=1.26"
+        matplotlib: ">=3.8"
+    command:
+      - "python"
+      - "{tool_dir}/rama.py"
+      - "--in"
+      - "{inputs.structure}"
+      - "--table-out"
+      - "{outputs.torsions_table}"
+      - "--plot-out"
+      - "{outputs.ramachandran_plot}"
+      - "--summary-out"
+      - "{outputs.qc_summary}"
+      - "--chain={params.chain}"
+      - "--clash-cutoff={params.clash_cutoff_a}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 1
+        supports_multithreading: false
+      ram_gb:
+        min: 0.25
+        recommended: 0.5
+      gpu:
+        mode: none
+        vram_gb: 0
+      env_size_mb: 450
+      db_size_gb: 0
+license: BSD-3-Clause-LBNL

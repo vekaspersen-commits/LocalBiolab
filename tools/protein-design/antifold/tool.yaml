@@ -1,0 +1,117 @@
+schema_version: "1.0"
+id: antifold
+name: AntiFold Antibody Inverse Folding
+version: "0.3.0"
+category: protein-design
+description:
+  summary: Designs antibody and nanobody CDR sequences conditioned on a 3D antibody or antibody-antigen complex structure using Oxford OPIG's AntiFold (ESM-IF1 fine-tuned on antibodies).
+  when_to_use: Use after RFantibody or RCSB PDB Fetch to sample natural-like CDR1/CDR2/CDR3 mutations optimized for an antibody variable domain and optional antigen chain.
+  citation: "Høie et al., Bioinformatics 2025 (AntiFold)"
+  docs_url: "https://github.com/oxpig/AntiFold"
+ports:
+  inputs:
+    - name: structure
+      label: Antibody or Complex Structure (PDB/mmCIF)
+      type: structure.any
+      cardinality: single
+      required: true
+  outputs:
+    - name: designed_sequences
+      label: Designed Antibody Sequences (FASTA)
+      type: sequence.protein.fasta
+      cardinality: multi
+      required: true
+      filename: antifold_designs.fasta
+    - name: score_table
+      label: Design Log-Likelihoods & Mutations (TSV)
+      type: table.tsv
+      cardinality: single
+      required: true
+      filename: antifold_scores.tsv
+    - name: summary_report
+      label: AntiFold Summary Report (JSON)
+      type: report.json
+      cardinality: single
+      required: true
+      filename: antifold_summary.json
+parameters:
+  - name: heavy_chain
+    label: Heavy / VHH Chain ID
+    type: string
+    default: "H"
+    help: Chain letter of the antibody heavy chain or nanobody VHH domain (e.g. 'H').
+  - name: light_chain
+    label: Light Chain ID (Blank if Nanobody)
+    type: string
+    default: ""
+    help: Optional light-chain letter (e.g. 'L' for scFv/Fab; leave blank for single-domain nanobodies).
+  - name: antigen_chain
+    label: Antigen Chain ID (Optional)
+    type: string
+    default: ""
+    help: Optional target antigen chain letter(s) so AntiFold accounts for antigen interface contacts (e.g. 'T' or 'A').
+  - name: regions
+    label: Regions to Redesign
+    type: string
+    default: "CDR1 CDR2 CDR3"
+    help: Space-separated IMGT antibody regions to sample (e.g. 'CDR1 CDR2 CDR3' or 'CDR3').
+  - name: num_seq_per_target
+    label: Sequences to Sample
+    type: integer
+    default: 8
+    min: 1
+    max: 100
+    help: Number of antibody sequences generated per input structure.
+  - name: sampling_temp
+    label: Sampling Temperature
+    type: number
+    default: 0.2
+    min: 0.01
+    max: 1.5
+    help: Softmax sampling temperature (0.2 yields high-likelihood antibody mutations; higher values explore broader diversity).
+backends:
+  local:
+    env:
+      channels: ["conda-forge"]
+      platforms: ["linux-64"]
+      dependencies:
+        python: "3.11.*"
+        git: ">=2.40"
+        pip: "*"
+      pypi_dependencies:
+        torch: ">=2.1"
+        antifold: ">=0.3"
+      cuda_dependencies:
+        cuda-version: ">=12.0,<13"
+    command:
+      - "python"
+      - "{tool_dir}/design_antifold.py"
+      - "--structure"
+      - "{inputs.structure}"
+      - "--fasta-out"
+      - "{outputs.designed_sequences}"
+      - "--table-out"
+      - "{outputs.score_table}"
+      - "--summary-out"
+      - "{outputs.summary_report}"
+      - "--heavy-chain={params.heavy_chain}"
+      - "--light-chain={params.light_chain}"
+      - "--antigen-chain={params.antigen_chain}"
+      - "--regions={params.regions}"
+      - "--num-seq={params.num_seq_per_target}"
+      - "--temp={params.sampling_temp}"
+      - "--threads={resources.cpu_cores}"
+    requirements:
+      cpu_cores:
+        min: 1
+        recommended: 4
+        supports_multithreading: true
+      ram_gb:
+        min: 2.0
+        recommended: 8.0
+      gpu:
+        mode: optional
+        vram_gb: 4.0
+      env_size_mb: 2600
+      db_size_gb: 0.3
+license: BSD-3-Clause
