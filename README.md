@@ -50,8 +50,8 @@ Two standalone published reproductions live in [`benchmarks/`](benchmarks/): [`b
 
 ## Getting Started
 
-### Windows Installer (`LocalBiolab-Setup-1.1.0.exe`)
-Download `LocalBiolab-Setup-1.1.0.exe` from [GitHub Releases](https://github.com/vekaspersen-commits/LocalBiolab/releases) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
+### Windows Installer (`LocalBiolab-Setup-1.1.1.exe`)
+Download `LocalBiolab-Setup-1.1.1.exe` from [GitHub Releases](https://github.com/vekaspersen-commits/LocalBiolab/releases) (or build from source on Linux with `./installer/build.sh --rebuild-desktop`). On first launch, `LocalBiolab.exe` checks WSL2, provisions an isolated Linux Pixi environment, and lets you select individual tools or entire categories to install in one batch.
 
 ### Linux (From Source)
 ```bash

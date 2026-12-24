@@ -177,6 +177,6 @@ fi
 echo "==> Building Windows setup wizard with makensis..."
 (cd "$SCRIPT_DIR" && makensis localbiolab.nsi)
 
-OUT_EXE="$DIST_DIR/LocalBiolab-Setup-1.1.0.exe"
+OUT_EXE="$DIST_DIR/LocalBiolab-Setup-1.1.1.exe"
 ls -lh "$OUT_EXE"
 echo "==> Done! Shareable installer: $OUT_EXE"

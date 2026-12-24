@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/vekaspersen-commits/LocalBiolab"
 url: "https://github.com/vekaspersen-commits/LocalBiolab"
 license: GPL-3.0-or-later
-version: "1.1.0"
-date-released: "2026-12-23"
+version: "1.1.1"
+date-released: "2026-12-24"
 keywords:
   - bioinformatics
   - computational-biology

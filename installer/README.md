@@ -1,6 +1,6 @@
 # LocalBiolab Windows Installer (`installer/`)
 
-Everything needed to package LocalBiolab into a standalone Windows setup wizard (`LocalBiolab-Setup-1.1.0.exe`) lives inside this folder—with zero modifications to the rest of the repository.
+Everything needed to package LocalBiolab into a standalone Windows setup wizard (`LocalBiolab-Setup-1.1.1.exe`) lives inside this folder—with zero modifications to the rest of the repository.
 
 ## What the `.exe` Wizard Does
 
@@ -16,7 +16,7 @@ Everything needed to package LocalBiolab into a standalone Windows setup wizard 
 
 Prerequisites:
 - `cargo-xwin` (for cross-compiling Windows `.exe` binaries)
-- `nsis` (`makensis` for packaging `LocalBiolab-Setup-1.1.0.exe`)
+- `nsis` (`makensis` for packaging `LocalBiolab-Setup-1.1.1.exe`)
 
 If `nsis` is not installed yet:
 
@@ -32,13 +32,13 @@ chmod +x installer/build.sh
 ```
 
 Output file:
-- `installer/dist/LocalBiolab-Setup-1.1.0.exe`
+- `installer/dist/LocalBiolab-Setup-1.1.1.exe`
 
 Pass `--rebuild-desktop` if you also want to recompile `desktop/target/x86_64-pc-windows-msvc/release/localbiolab-desktop.exe`.
 
 ## Sharing with Users (Direct Download or GitHub Releases)
 
-You can upload `LocalBiolab-Setup-1.1.0.exe` directly to a GitHub Release or share the file via Google Drive / OneDrive / Discord / USB.
+You can upload `LocalBiolab-Setup-1.1.1.exe` directly to a GitHub Release or share the file via Google Drive / OneDrive / Discord / USB.
 
 ### Note to Include for First-Time Downloaders
 

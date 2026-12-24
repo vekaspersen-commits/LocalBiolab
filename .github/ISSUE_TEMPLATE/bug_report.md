@@ -8,7 +8,7 @@ labels: bug
 **Environment**
 - OS: [e.g. Windows 11 + WSL2, Ubuntu 24.04]
 - Hardware: [CPU cores, RAM, GPU NVIDIA/AMD/None]
-- LocalBiolab version: [e.g. v1.0.3]
+- LocalBiolab version: [e.g. v1.1.1]
 
 **Preset / Tool Involved**
 - Preset or tool ID:

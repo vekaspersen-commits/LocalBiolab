@@ -28,7 +28,7 @@ Valid `<category>` folders matching the Workbench sidebar:
 schema_version: "1.0"
 id: my-seq-tool                 # kebab-case, matches folder name
 name: My Sequence Tool          # Human-readable title shown in GUI
-version: "1.0.3"
+version: "1.1.1"
 category: sequence-qc           # Must match parent folder name
 description:
   summary: One-sentence plain-English explanation of what this tool does.

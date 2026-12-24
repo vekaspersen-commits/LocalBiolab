@@ -2895,17 +2895,23 @@ impl LocalBiolabApp {
                 };
                 ui.allocate_ui_with_layout(
                     vec2(search_w, 24.0),
-                    Layout::left_to_right(Align::Center),
+                    Layout::right_to_left(Align::Center),
                     |ui| {
-                        let clear_w = if self.tool_search.is_empty() { 0.0 } else { 24.0 };
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.tool_search)
-                                .hint_text("Search tools...")
-                                .desired_width((search_w - clear_w - 6.0).max(60.0)),
-                        );
-                        if !self.tool_search.is_empty() && ui.small_button("×").clicked() {
-                            self.tool_search.clear();
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if !self.tool_search.is_empty() {
+                            ui.spacing_mut().button_padding = vec2(6.0, 2.0);
+                            if ui.small_button("×").clicked() {
+                                self.tool_search.clear();
+                            }
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.tool_search)
+                                    .id(egui::Id::new("tools_panel_search_input"))
+                                    .hint_text("Search tools...")
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
                     },
                 );
                 ui.add_space(5.0);
@@ -9029,5 +9035,169 @@ mod tests {
         app.poll_events(&ctx);
         assert!(app.initial_loaded);
         assert!(app.startup_error.is_none());
+    }
+
+    #[test]
+    fn tools_panel_search_does_not_expand_or_leave_gap() {
+        let ctx = egui::Context::default();
+        let pal = Palette::for_mode(ThemeMode::Dark);
+        configure_fonts(&ctx);
+        configure_visuals(&ctx, pal);
+        let mut app = test_app_with_results(pal);
+        let blast_tool: ToolSummary = serde_json::from_value(serde_json::json!({
+            "manifest": {
+                "schema_version": "1.0",
+                "id": "blast-search",
+                "name": "BLAST Search",
+                "version": "1.0",
+                "category": "sequence-qc",
+                "description": { "summary": "Sequence similarity search", "when_to_use": "w", "citation": "c", "docs_url": "https://example.org" },
+                "ports": { "inputs": [], "outputs": [] },
+                "parameters": [],
+                "backends": {},
+                "license": "MIT"
+            },
+            "installed": false,
+            "active_mode": "local",
+            "warnings": {}
+        }))
+        .unwrap();
+        app.tools.push(blast_tool);
+
+        let step = |app: &mut LocalBiolabApp, frame: usize| -> (f32, f32) {
+            let mut canvas_left = 0.0_f32;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1360.0, 860.0),
+                    )),
+                    time: Some(1.0 + frame as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.draw_tools_panel(ctx, pal);
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(pal.bg_canvas))
+                        .show(ctx, |ui| {
+                            canvas_left = ui.max_rect().left();
+                        });
+                },
+            );
+            let panel = egui::containers::panel::PanelState::load(
+                &ctx,
+                egui::Id::new("tools_panel"),
+            )
+            .expect("tools_panel state should exist");
+            (panel.rect.width(), (canvas_left - panel.rect.right()).abs())
+        };
+
+        let mut frame = 0;
+        let mut baseline_w = 0.0_f32;
+        for _ in 0..4 {
+            let (w, gap) = step(&mut app, frame);
+            baseline_w = w;
+            assert!(
+                (w - 272.0).abs() <= 0.5,
+                "empty search frame {frame}: expected panel width ~272.0, got {w}"
+            );
+            assert!(
+                gap <= 0.5,
+                "empty search frame {frame}: unexpected gap {gap} between tools_panel and canvas"
+            );
+            frame += 1;
+        }
+
+        for query in [
+            "blast",
+            "very_long_tool_search_query_exceeding_panel_width_1234567890",
+        ] {
+            app.tool_search = query.to_string();
+            for i in 0..8 {
+                let (w, gap) = step(&mut app, frame);
+                assert!(
+                    (w - baseline_w).abs() <= 0.5,
+                    "query {query:?} iter {i}: panel expanded from {baseline_w} to {w}"
+                );
+                assert!(
+                    gap <= 0.5,
+                    "query {query:?} iter {i}: unexpected gap {gap} between tools_panel and canvas"
+                );
+                frame += 1;
+            }
+        }
+
+        // Focus must stay on the search bar across empty <-> non-empty transitions (clear button appearing/disappearing).
+        let search_id = egui::Id::new("tools_panel_search_input");
+        app.tool_search.clear();
+        let _ = step(&mut app, frame);
+        frame += 1;
+        ctx.memory_mut(|m| m.request_focus(search_id));
+
+        let step_with_events = |app: &mut LocalBiolabApp, frame: usize, events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1360.0, 860.0),
+                    )),
+                    time: Some(1.0 + frame as f64 * 0.016),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.draw_tools_panel(ctx, pal);
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(pal.bg_canvas))
+                        .show(ctx, |_ui| {});
+                },
+            );
+        };
+
+        // Run a frame to apply focus request while empty.
+        step_with_events(&mut app, frame, vec![]);
+        frame += 1;
+        assert!(
+            ctx.memory(|m| m.has_focus(search_id)),
+            "search input should have focus before typing"
+        );
+
+        step_with_events(&mut app, frame, vec![egui::Event::Text("b".to_string())]);
+        frame += 1;
+        // Run an extra frame after the clear button appears.
+        step_with_events(&mut app, frame, vec![]);
+        frame += 1;
+        assert_eq!(app.tool_search, "b");
+        assert!(
+            ctx.memory(|m| m.has_focus(search_id)),
+            "search input lost focus after first character caused clear button to appear"
+        );
+
+        step_with_events(&mut app, frame, vec![egui::Event::Text("last".to_string())]);
+        frame += 1;
+        assert_eq!(app.tool_search, "blast");
+        assert!(
+            ctx.memory(|m| m.has_focus(search_id)),
+            "search input lost focus while typing"
+        );
+
+        // Backspace all 5 characters back to empty and verify focus is kept after clear button disappears.
+        let bs = |pressed: bool| egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for _ in 0..5 {
+            step_with_events(&mut app, frame, vec![bs(true), bs(false)]);
+            frame += 1;
+        }
+        step_with_events(&mut app, frame, vec![]);
+        assert_eq!(app.tool_search, "");
+        assert!(
+            ctx.memory(|m| m.has_focus(search_id)),
+            "search input lost focus after backspacing back to empty"
+        );
     }
 }
